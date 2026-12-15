@@ -426,3 +426,23 @@ export function validatePushEndpointUrl(endpoint: string): URL {
 
   return parsed;
 }
+
+// The displayed rate is for one unit at the current catalogue price. Checkout
+// recalculates shipping against the final cart value after any promo code.
+export function merchantPolicies(priceINR: number, settings: Pick<StoreSettings, 'shippingFeeINR' | 'freeShippingThresholdINR'>) {
+  const days = (minValue: number, maxValue: number) => ({ '@type': 'QuantitativeValue', minValue, maxValue, unitCode: 'DAY' });
+  return {
+    shippingDetails: {
+      '@type': 'OfferShippingDetails',
+      shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'IN' },
+      shippingRate: { '@type': 'MonetaryAmount', currency: 'INR', value: priceINR >= settings.freeShippingThresholdINR ? 0 : settings.shippingFeeINR },
+      deliveryTime: { '@type': 'ShippingDeliveryTime', handlingTime: days(1, 2), transitTime: days(2, 6) },
+    },
+    hasMerchantReturnPolicy: {
+      '@type': 'MerchantReturnPolicy', applicableCountry: 'IN',
+      returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow', merchantReturnDays: 7,
+      refundType: ['https://schema.org/ExchangeRefund', 'https://schema.org/StoreCreditRefund'],
+      description: 'Unworn garments with original SC hangtags intact qualify for a size exchange or store credit within seven days of delivery.',
+    },
+  };
+}
