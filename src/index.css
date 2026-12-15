@@ -260,7 +260,7 @@
 .sc-rail-tools i {display:block;position:absolute;height:100%;background:var(--accent)}
 .sc-rail-tools button {cursor:pointer;width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:#111;color:white;transition:background-color .2s}
 .sc-rail-tools button:disabled {background:#eee;color:#888;cursor:default}
-.shop-grid.sc-rail {display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none;cursor:grab;user-select:none;padding:4px 2px 8px;margin-top:12px}
+.shop-grid.sc-rail {display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:2px;overscroll-behavior-x:contain;scrollbar-width:none;cursor:grab;user-select:none;padding:4px 2px 8px;margin-top:12px}
 .sc-rail::-webkit-scrollbar {display:none}
 .sc-rail article {flex:0 0 30%;scroll-snap-align:start}
 .sc-rail article:last-child {scroll-snap-align:end}
@@ -285,7 +285,7 @@
   .sc-layout button {padding:9px 8px;font-size:11px;gap:5px}
   .sc-layout-tools>span {font-size:10px}
   .shop-grid.sc-rail {gap:12px}
-  .shop-grid.sc-rail article,.sc-rail:not(:has(article:nth-child(4))) article,.sc-rail:not(:has(article:nth-child(3))) article {flex-basis:min(82%,385px)}
+  #shop .shop-grid.sc-rail > article {flex:0 0 82%;max-width:385px}
   .sc-rail article h3 {font-size:16px;min-height:1.4em}
   .sc-rail article [role=group] button {font-size:13px;min-height:40px}
   .shop-grid.sc-rail article>div:last-child>button {font-size:12px}
