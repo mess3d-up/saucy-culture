@@ -1,3 +1,4 @@
+import { trackBag } from '../lib/storeAnalytics';
 import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -203,6 +204,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         website: websiteTrap,
       });
 
+      trackBag('purchase', authoritative.items, result.totalINR - authoritative.shippingINR, {
+        id: result.orderNumber, shipping: authoritative.shippingINR,
+      });
       setConfirmedReceipt({
         orderNumber: result.orderNumber,
         trackingToken: result.trackingToken,
@@ -780,6 +784,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   // Opening the form must never activate its submit button in the same click.
                   e.preventDefault();
                   setErrorMsg('');
+                  trackBag('begin_checkout', totals.items, totals.subtotalINR - totals.discountINR);
                   setStep('checkout');
                 }}
                 className="w-full py-3.5 px-6 rounded bg-[#111111] hover:bg-[#e0531f] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
