@@ -119,10 +119,22 @@ export function createApiApp() {
   app.get('/sitemap.xml', async (_req, res) => {
     try {
       const products = await listProducts(false);
-      const urls = new Set([origin + '/', ...products.filter(p => p.active && p.slug).map(p => productUrl(p.slug))]);
-      const entries = Array.from(urls, url => '<url><loc>' + escapeHtml(url) + '</loc></url>');
+      // Each live product contributes one canonical URL and its own primary photo.
+      const pages = new Map<string, string>([[origin + '/', '']]);
+      for (const product of products) {
+        if (!product.active || !product.slug) continue;
+        let imageTag = '';
+        if (product.image && URL.canParse(product.image, origin)) {
+          const photo = new URL(product.image, origin);
+          if (photo.protocol === 'https:' && !photo.username && !photo.password) {
+            imageTag = '<image:image><image:loc>' + escapeHtml(photo.href) + '</image:loc></image:image>';
+          }
+        }
+        pages.set(productUrl(product.slug), imageTag);
+      }
+      const entries = Array.from(pages, ([url, imageTag]) => '<url><loc>' + escapeHtml(url) + '</loc>' + imageTag + '</url>');
       res.type('application/xml').set('Cache-Control','public, max-age=0, s-maxage=300').send(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries.join('\n') + '\n</urlset>'
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' + entries.join('\n') + '\n</urlset>'
       );
     } catch { unavailable(res); }
   });
@@ -140,13 +152,20 @@ export function createApiApp() {
       const image = new URL(product.image, origin);
       if (!['https:', 'http:'].includes(image.protocol)) return res.status(404).type('html').send(notFound);
       const available = Object.values(product.stockBySize).some(n => Number(n) > 0);
-      const schema = {
+      const schema = [{
+        '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Saucy Culture', item: origin + '/' },
+          { '@type': 'ListItem', position: 2, name: product.name, item: url },
+        ],
+      }, {
         '@context': 'https://schema.org', '@type': 'Product', name: product.name,
         description, image: [image.href], url, category: product.category,
         brand: { '@type': 'Brand', name: 'Saucy Culture' },
         offers: { '@type': 'Offer', url, price: product.priceINR, priceCurrency:'INR',
+          seller: { '@type': 'OnlineStore', '@id': origin + '/#store', name: 'Saucy Culture', url: origin + '/' },
           availability: 'https://schema.org/' + (available ? 'InStock' : 'OutOfStock') },
-      };
+      }];
       const meta = [
         '<title>' + escapeHtml(title) + '</title>',
         '<link rel="canonical" href="' + escapeHtml(url) + '" />',
@@ -159,10 +178,14 @@ export function createApiApp() {
         '<meta property="og:image:alt" content="' + escapeHtml(product.name) + '" />',
         '<script type="application/ld+json" id="page-schema">' + JSON.stringify(schema).replaceAll('<','\\u003c') + '</script>',
       ].join('\n');
+      const related = products.filter(p => p.active && p.slug && p.slug !== product.slug && p.category === product.category)
+        .slice(0, 3).map(p => '<li><a href="' + escapeHtml(productUrl(p.slug)) + '">' + escapeHtml(p.name) + '</a></li>').join('');
       const intro = '<main style="max-width:54rem;margin:auto;padding:5vw"><a href="/">Saucy Culture</a><h1>' + escapeHtml(product.name) +
         '</h1><img width="350" style="max-width:100%" src="' + escapeHtml(image.href) + '" alt="' + escapeHtml(product.name) +
         '"><p>₹' + Number(product.priceINR).toLocaleString('en-IN') + (available ? ' · In stock' : ' · Out of stock') +
-        '</p><p>' + escapeHtml(description) + '</p><noscript>Enable JavaScript to select your size and check out.</noscript></main>';
+        '</p><p>' + escapeHtml(description) + '</p>' +
+        (related ? '<nav aria-label="More in this category"><h2>More ' + escapeHtml(product.category) + '</h2><ul>' + related + '</ul></nav>' : '') +
+        '<noscript>Enable JavaScript to select your size and check out.</noscript></main>';
       const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
       const html = template.replace(/<title>[\s\S]*?<\/script>/, () => meta)
         .replace(/<div id="root">[\s\S]*?<\/div>/, () => '<div id="root">' + intro + '</div>');
