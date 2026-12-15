@@ -552,6 +552,20 @@ function StorefrontApp() {
           onExploreCourt={() => scrollToSection('the-court')}
         />
 
+        {showAnalytics && (
+          <aside id="analytics-choice" tabIndex={-1} aria-label="Analytics preferences" className="bg-[#f6f5f1] text-neutral-900 border-b border-neutral-200">
+            <div className="max-w-[1450px] mx-auto px-4 sm:px-6 lg:px-12 py-4 flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
+              <div>
+                <h2 className="font-bold text-sm mb-1">Analytics cookies</h2>
+                <p className="text-xs leading-relaxed text-neutral-700">Allow Google Analytics to measure visits, product views, bag activity and orders? You can change your choice in Cookie settings.</p>
+              </div>
+              <div className="flex gap-2 shrink-0 text-xs font-bold">
+                <button type="button" className="flex-1 md:flex-none min-h-10 px-3 border border-neutral-400 cursor-pointer rounded" onClick={() => chooseCookies('decline')}>Decline</button>
+                <button type="button" className="flex-1 md:flex-none min-h-10 px-3 bg-neutral-900 text-white cursor-pointer rounded" onClick={() => chooseCookies('allow')}>Allow analytics</button>
+              </div>
+            </div>
+          </aside>
+        )}
         <section id="shop" className="py-10 md:py-16 bg-white" aria-labelledby="shop-title">
           <div id="collections" className="max-w-[1450px] mx-auto px-3.5 sm:px-6 lg:px-12 space-y-5 md:space-y-7">
             <div className="flex items-end justify-between gap-3">
@@ -777,7 +791,14 @@ function StorefrontApp() {
               >
                 Privacy &amp; Terms
               </button>
-              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer" onClick={() => setShowChoice(true)}>Cookie settings</button>}
+              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer" onClick={() => {
+                setShowChoice(true);
+                window.requestAnimationFrame(() => {
+                  const panel = document.getElementById('analytics-choice');
+                  panel?.focus({ preventScroll: true });
+                  panel?.scrollIntoView({ block: 'center' });
+                });
+              }}>Cookie settings</button>}
             </div>
           </div>
 
@@ -798,16 +819,6 @@ function StorefrontApp() {
           </div>
         </div>
       </footer>
-      {showAnalytics && (
-        <aside aria-label="Analytics preferences" className="fixed z-40 bottom-3 left-3 right-3 sm:right-auto sm:max-w-sm bg-white border border-neutral-300 shadow-xl rounded-md p-4 text-sm">
-          <h2 className="font-bold mb-1">Analytics cookies</h2>
-          <p className="text-xs leading-relaxed text-neutral-700">Allow Google Analytics to measure visits, product views, bag activity and orders? Your choice won’t affect checkout. Change it in Cookie settings below.</p>
-          <div className="flex gap-2 mt-3">
-            <button type="button" className="flex-1 min-h-10 bg-neutral-100 cursor-pointer rounded font-bold" onClick={() => chooseCookies('decline')}>Decline</button>
-            <button type="button" className="flex-1 min-h-10 bg-neutral-900 text-white cursor-pointer rounded font-bold" onClick={() => chooseCookies('allow')}>Allow analytics</button>
-          </div>
-        </aside>
-      )}
 
 
       {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
@@ -842,7 +853,7 @@ function StorefrontApp() {
       />
 
       <LeadNotificationSystem
-        paused={showAnalytics || cartOpen || wishlistOpen || Boolean(selectedProduct || policyTopic) || trackModalOpen || storeStatus !== 'ready'}
+        paused={cartOpen || wishlistOpen || Boolean(selectedProduct || policyTopic) || trackModalOpen || storeStatus !== 'ready'}
         cartItems={cartItems}
         catalog={activeProducts}
         wishlist={wishlist}
