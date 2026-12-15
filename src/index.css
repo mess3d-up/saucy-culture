@@ -234,3 +234,64 @@
   .sc-cart-body {flex:none;overflow:visible}
   .sc-cart-totals {padding-top:12px}
 }
+
+/* Court-side collection previews and the alternate catalogue view */
+.campaign[tabindex] {cursor:grab;user-select:none}
+.campaign[tabindex]:active {cursor:grabbing}
+.campaign:focus-visible {outline:2px solid var(--accent);outline-offset:-4px}
+.campaign-controls {gap:clamp(12px,2vw,32px)}
+.campaign-count {margin-right:auto}
+.sc-up-next {display:flex;align-items:center;gap:13px;color:white;text-align:left;min-width:0}
+.sc-up-next img {width:68px;height:48px;object-fit:cover;object-position:center 46%;border:1px solid #ffffff78;transition:transform .3s ease}
+.sc-up-next span {display:grid;gap:4px;min-width:0}
+.sc-up-next small,.sc-rail-tools span {font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.12em}
+.sc-up-next small {color:#ff8650}
+.sc-up-next b {font-weight:400;font-size:22px;line-height:1.05;letter-spacing:.025em;max-width:15ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-up-next:hover img {transform:translateX(-4px);border-color:var(--accent)}
+.sc-layout-tools,.sc-layout,.sc-layout button,.sc-rail-tools {display:flex;align-items:center}
+.sc-layout-tools {gap:16px;flex-shrink:0}
+.sc-layout {border:1px solid #d6d6d6;padding:3px;border-radius:5px;gap:2px}
+.sc-layout button {gap:7px;font-size:12px;font-weight:700;cursor:pointer;padding:10px 14px;border-radius:3px;transition:background-color .2s,color .2s}
+.sc-layout button[aria-pressed=true] {background:#111;color:white}
+.sc-layout button[aria-pressed=true] svg {color:#ff7036}
+.sc-layout button[aria-pressed=false]:hover,.sc-rail-tools button:enabled:hover {background:#ff7238;color:#111}
+.sc-rail-tools {gap:12px}
+.sc-rail-tools>div {height:3px;flex:1;background:#e5e5e5;position:relative}
+.sc-rail-tools i {display:block;position:absolute;height:100%;background:var(--accent)}
+.sc-rail-tools button {cursor:pointer;width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:#111;color:white;transition:background-color .2s}
+.sc-rail-tools button:disabled {background:#eee;color:#888;cursor:default}
+.shop-grid.sc-rail {display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:2px;overscroll-behavior-x:contain;scrollbar-width:none;cursor:grab;user-select:none;padding:4px 2px 8px;margin-top:12px}
+.sc-rail::-webkit-scrollbar {display:none}
+.sc-rail article {flex:0 0 30%;scroll-snap-align:start}
+.sc-rail article:last-child {scroll-snap-align:end}
+.sc-rail .sc-image:hover .sc-alt {opacity:0}
+.sc-rail[data-dragging] {scroll-snap-type:none}
+.sc-rail[data-dragging],.sc-rail[data-dragging] * {cursor:grabbing}
+.sc-rail:focus-visible,.sc-rail :focus-visible {outline:2px solid #e0531f;outline-offset:-2px}
+.sc-rail:not(:has(article:nth-child(4))) article {flex:0 0 38%}
+.sc-rail:not(:has(article:nth-child(3))) article {flex:0 0 55%}
+@media(max-width:1023px){.sc-rail article,.sc-rail:not(:has(article:nth-child(4))) article {flex-basis:44%}}
+@media(max-width:767px){
+  .campaign-controls {gap:10px}
+  .campaign-count {gap:6px}
+  .campaign-count span {width:9vw}
+  .sc-up-next {gap:8px}
+  .sc-up-next img {width:40px;height:44px}
+  .sc-up-next b {font-size:17px;max-width:24vw}
+  .sc-up-next small {font-size:8px}
+  .campaign-arrows {gap:6px}
+  .campaign-arrows button {width:40px;height:40px}
+  .sc-layout-tools {flex-direction:column-reverse;align-items:flex-end;gap:4px}
+  .sc-layout button {padding:9px 8px;font-size:11px;gap:5px}
+  .sc-layout-tools>span {font-size:10px}
+  .shop-grid.sc-rail {gap:12px}
+  #shop .shop-grid.sc-rail > article {flex:0 0 82%;max-width:385px}
+  .sc-rail article h3 {font-size:16px;min-height:1.4em}
+  .sc-rail article [role=group] button {font-size:13px;min-height:40px}
+  .shop-grid.sc-rail article>div:last-child>button {font-size:12px}
+}
+@media(max-width:370px){.sc-up-next img,.sc-layout button svg {display:none}.sc-up-next b{max-width:29vw}}
+@media(prefers-reduced-motion:reduce){
+  .campaign *, .sc-layout *, .sc-rail *, .sc-rail-tools * {animation:none!important;transition:none!important}
+  .campaign-art,.campaign-story {transform:none!important}
+}
