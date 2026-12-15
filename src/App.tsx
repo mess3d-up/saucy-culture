@@ -75,7 +75,49 @@ function StorefrontApp() {
   } | null>(null);
   const [leadModalOpen, setLeadModalOpen] = useState(false);
   const [detailSize, setDetailSize] = useState<ApparelSize | undefined>();
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [productPath, setProductPath] = useState(() => window.location.pathname);
+  const selectedProduct = products.find(p => p.active && productPath === '/products/' + encodeURIComponent(p.slug)) ?? null;
+
+  const openProduct = (item: Product, size: ApparelSize) => {
+    const path = '/products/' + encodeURIComponent(item.slug);
+    window.history.pushState({ fromShop: true, size }, '', path);
+    setDetailSize(size);
+    setProductPath(path);
+  };
+  const closeProduct = () => {
+    if (window.history.state?.fromShop) window.history.back();
+    else window.history.replaceState({}, '', '/');
+    setProductPath('/');
+    setDetailSize(undefined);
+  };
+
+  // Keep titles and canonical links in sync with in-page navigation and Back/Forward.
+  useEffect(() => {
+    if (productPath.startsWith('/products/') && !selectedProduct) return;
+    const title = selectedProduct ? selectedProduct.name + ' | Saucy Culture India' : 'Saucy Culture India | Basketball Jerseys & Streetwear';
+    const url = 'https://www.saucyculture.in' + (selectedProduct ? productPath : '/');
+    document.title = viewMode === 'admin' ? 'Store admin | Saucy Culture' : title;
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', url);
+    const description = selectedProduct ? (selectedProduct.description || selectedProduct.spec || selectedProduct.name).slice(0,158) : 'Shop Saucy Culture basketball jerseys, mesh shorts, heavyweight hoodies and oversized tees from New Delhi. Cash on delivery across India.';
+    document.querySelector('meta[name="description"]')?.setAttribute('content', description);
+    const preview = {
+      title, url, description, type: selectedProduct ? 'product' : 'website',
+      image: new URL(selectedProduct?.image || '/src/assets/images/hero_night_court_1794886205130.jpg', 'https://www.saucyculture.in/').href,
+      'image:alt': selectedProduct?.name || 'The Saucy Culture night court collection',
+    };
+    for (const [key, value] of Object.entries(preview)) {
+      document.querySelector('meta[property="og:' + key + '"]')?.setAttribute('content', value);
+    }
+    const schema = document.getElementById('page-schema');
+    if (schema) schema.textContent = JSON.stringify(selectedProduct ? {
+      '@context':'https://schema.org', '@type':'Product', name:selectedProduct.name,
+      url, description:selectedProduct.description || description, image:[preview.image], category:selectedProduct.category,
+      brand:{'@type':'Brand',name:'Saucy Culture'},
+      offers:{'@type':'Offer', url, price:selectedProduct.priceINR, priceCurrency:'INR',
+        availability: 'https://schema.org/' + (APPAREL_SIZES.some(size => getSizeStock(selectedProduct, size) > 0) ? 'InStock' : 'OutOfStock')},
+    } : { '@context':'https://schema.org', '@type':'WebSite', name:'Saucy Culture', url, inLanguage:'en-IN',
+      publisher:{'@type':'Organization',name:'Saucy Culture',url,logo:'https://www.saucyculture.in/src/assets/images/mascot_sc_gorilla_1794886206502.jpg'} });
+  }, [productPath, selectedProduct, viewMode]);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
   const [trackTokenPrefill, setTrackTokenPrefill] = useState('');
@@ -94,6 +136,8 @@ function StorefrontApp() {
 
   useEffect(() => {
     const onPopState = () => {
+      setProductPath(window.location.pathname);
+      setDetailSize(window.history.state?.size);
       setViewMode(window.location.pathname.startsWith('/admin') ? 'admin' : 'store');
     };
     window.addEventListener('popstate', onPopState);
@@ -118,7 +162,6 @@ function StorefrontApp() {
           ? 'Cash on delivery · ' + (cfg.freeShippingThresholdINR > 0 ? 'Free shipping from ₹' + cfg.freeShippingThresholdINR.toLocaleString('en-IN') : 'Pan-India shipping')
           : cfg.announcementText,
       });
-      setSelectedProduct((selected) => prods.find((p) => p.active && p.id === selected?.id) ?? null);
       setStoreStatus('ready');
     } catch {
       if (currentRequest.current === controller) setStoreStatus('offline');
@@ -170,6 +213,7 @@ function StorefrontApp() {
 
   const navigateMode = (mode: 'store' | 'admin') => {
     setViewMode(mode);
+    setProductPath('/');
     const targetPath = mode === 'admin' ? '/admin' : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
@@ -500,10 +544,7 @@ function StorefrontApp() {
                     preferredSize={sizeFilter}
                     product={product}
                     isWishlisted={wishlist.some((w) => w.productId === product.id)}
-                    onSelectProduct={(item, size) => {
-                      setDetailSize(size);
-                      setSelectedProduct(item);
-                    }}
+                    onSelectProduct={openProduct}
                     onAddToCart={handleAddToCart}
                     onToggleWishlist={handleToggleWishlist}
                     onWishlistOutOfStock={handleWishlistOutOfStock}
@@ -626,7 +667,7 @@ function StorefrontApp() {
         isWishlisted={Boolean(
           selectedProduct && wishlist.some((w) => w.productId === selectedProduct.id)
         )}
-        onClose={() => setSelectedProduct(null)}
+        onClose={closeProduct}
         onAddToCart={handleAddToCart}
         onToggleWishlist={handleToggleWishlist}
         onWishlistOutOfStock={handleWishlistOutOfStock}
