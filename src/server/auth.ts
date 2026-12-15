@@ -1,8 +1,8 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import type { Request } from 'express';
-import firebaseConfig from '../../firebase-applet-config.json';
-import { OWNER_EMAIL } from '../utils/audit';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { OWNER_EMAIL } from '../utils/audit.js';
 
 let initialized = false;
 
