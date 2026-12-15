@@ -23,7 +23,7 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { getSizeStock, isUpiAvailable } from './utils/commerce';
+import { formatINR, getSizeStock, isUpiAvailable } from './utils/commerce';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
   default: module.AdminDashboard,
@@ -233,6 +233,14 @@ function StorefrontApp() {
   };
 
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
+
+  // Keep only the last four product IDs in memory. Prices and size choices come from current inventory.
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  useEffect(() => {
+    const id = selectedProduct?.id;
+    if (id) setRecentIds(ids => [id, ...ids.filter(prev => prev !== id)].slice(0,4));
+  }, [selectedProduct?.id]);
+  const recentItems = recentIds.map(id => activeProducts.find(p => p.id === id)).filter((p): p is Product => !!p);
 
   const collectionNames = useMemo(() => {
     const unique = Array.from(new Set(activeProducts.map((p) => p.collection)));
@@ -556,10 +564,32 @@ function StorefrontApp() {
         </section>
 
         <CourtAndCircleSection
+          catalog={activeProducts}
+          onShopProduct={openProduct}
           vipPromoCode={settings.vipPromoCode}
           vipDiscountPercent={settings.vipDiscountPercent}
           onApplyVipCode={(code) => setPromoCode(code)}
         />
+        {recentItems.length > 0 && (
+          <section className="sc-recent" aria-labelledby="recent-title">
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <h2 id="recent-title" className="font-display uppercase text-3xl md:text-4xl">Recently viewed</h2>
+              <button type="button" className="text-xs font-bold underline underline-offset-4 cursor-pointer p-2" onClick={() => setRecentIds([])}>Clear history</button>
+            </div>
+            <div className="sc-recent-list">
+              {recentItems.map(item => {
+                const available = APPAREL_SIZES.find(size => getSizeStock(item,size) > 0);
+                return <a key={item.id} href={'/products/' + encodeURIComponent(item.slug)} onClick={e => {
+                  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault(); openProduct(item,available || 'L');
+                }}>
+                  <img src={item.image} alt="" loading="lazy" />
+                  <span><strong>{item.name}</strong><small>{available ? formatINR(item.priceINR) : 'Sold out'}</small></span>
+                </a>;
+              })}
+            </div>
+          </section>
+        )}
       </main>
 
       {/* Clean Grounded Storefront Footer */}
@@ -671,7 +701,8 @@ function StorefrontApp() {
         onAddToCart={handleAddToCart}
         onToggleWishlist={handleToggleWishlist}
         onWishlistOutOfStock={handleWishlistOutOfStock}
-        onJumpToSizeChart={() => scrollToSection('size-chart')}
+        onOpenBag={() => { closeProduct(); setCartOpen(true); }}
+        bagCount={totalBagCount}
       />
 
       <WishlistRestockModal
