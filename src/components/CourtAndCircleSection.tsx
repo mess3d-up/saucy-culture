@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Check, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Sparkles } from 'lucide-react';
 import { LOOKBOOK_SHOTS } from '../data/catalog';
 import { joinOurCircle } from '../lib/api';
-import { APPAREL_SIZES, type ApparelSize } from '../types/store';
+import { formatINR, getSizeStock } from '../utils/commerce';
+import { APPAREL_SIZES, type ApparelSize, type Product } from '../types/store';
 
 interface CourtAndCircleSectionProps {
+  catalog: Product[];
+  onShopProduct: (item: Product, size: ApparelSize) => void;
   vipPromoCode: string;
   vipDiscountPercent: number;
   onApplyVipCode?: (code: string) => void;
@@ -18,7 +21,122 @@ const SIZE_CHART_ROWS = [
   { size: 'XXL', chest: '52.0"', length: '31.5"', shoulder: '24.5"', fitNote: '6\'3"+ / Extra Boxy' },
 ];
 
+const productsByShot: Record<string, string[]> = {
+  'court-action': ['sc-pro-mesh-basketball-tee', 'sc-bone-stripe-mesh-shorts'],
+  'qutub-duo': ['sc-circular-crest-tee-black'],
+  'metro-transit': ['sc-circular-crest-tee-black'],
+  'archway-fit': ['sc-circular-crest-tee-black'],
+  'bone-shorts-hoop': ['sc-bone-stripe-mesh-shorts'],
+  'sauce-label': ['sc-pro-mesh-basketball-tee'],
+  'after-hours': ['sauce-flame-hoodie-obsidian'],
+  'off-duty': ['sauce-flame-hoodie-cream'],
+};
+
+const shots = [
+  LOOKBOOK_SHOTS[0], LOOKBOOK_SHOTS[1],
+  { id: 'after-hours', src: '/assets/aistudio/70995_ef6c6085.jpg', caption: 'Flame hoodie in obsidian', location: 'After hours' },
+  LOOKBOOK_SHOTS[4], LOOKBOOK_SHOTS[2],
+  { id: 'off-duty', src: '/assets/aistudio/70998_ee7af414.jpg', caption: 'Flame hoodie in cream', location: 'Off duty' },
+  LOOKBOOK_SHOTS[3], LOOKBOOK_SHOTS[5],
+];
+
+function ShopTheLook({ catalog, onShopProduct }: Pick<CourtAndCircleSectionProps, 'catalog' | 'onShopProduct'>) {
+  const [frame, setFrame] = useState(0);
+  const strip = React.useRef<HTMLDivElement>(null);
+  const touch = React.useRef<[number, number] | null>(null);
+  const shot = shots[frame];
+  const pieces = productsByShot[shot.id].map(slug => catalog.find(p => p.active && p.slug === slug))
+    .filter((p): p is Product => !!p);
+  const show = (index: number) => {
+    const next = (index + shots.length) % shots.length;
+    setFrame(next);
+    const rail = strip.current;
+    const thumb = rail?.children[next] as HTMLElement | undefined;
+    if (rail && thumb) rail.scrollTo({ left: thumb.offsetLeft - (rail.clientWidth - thumb.offsetWidth) / 2 });
+  };
+  return (
+    <section id="the-court" aria-label="Shop the look" className="sc-edit" aria-roledescription="carousel"
+      onKeyDown={e => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = (frame + (e.key === 'ArrowRight' ? 1 : -1) + shots.length) % shots.length;
+          if (strip.current?.contains(e.target as Node)) (strip.current.children[next] as HTMLElement)?.focus({preventScroll:true});
+          show(next);
+        }
+      }}>
+      <div className="sc-edit-inner">
+        <div className="sc-frame"
+          onTouchStart={e => { const p = e.touches[0]; touch.current = e.touches.length === 1 ? [p.clientX,p.clientY] : null; }}
+          onTouchCancel={() => {touch.current = null;}}
+          onTouchEnd={e => {
+            if (!touch.current) return;
+            const [x,y] = touch.current;
+            touch.current = null;
+            const p = e.changedTouches[0];
+            const d = p.clientX - x;
+            if (Math.abs(d) > 52 && Math.abs(d) > 1.5 * Math.abs(p.clientY - y)) show(frame + (d > 0 ? -1 : 1));
+          }}>
+          <img key={shot.id} src={shot.src} alt={shot.caption} loading="lazy" />
+          <span className="sc-location">{shot.location}</span>
+          <div className="sc-frame-controls">
+            <button type="button" aria-label="Previous look" onClick={() => show(frame-1)}><ArrowLeft size={19}/></button>
+            <span aria-live="polite" aria-atomic="true">0{frame+1} / 0{shots.length}</span>
+            <button type="button" aria-label="Next look" onClick={() => show(frame+1)}><ArrowRight size={19}/></button>
+          </div>
+        </div>
+        <div className="sc-edit-info">
+          <p className="sc-kicker">The Court &nbsp; / &nbsp; Delhi lookbook</p>
+          <h2 className="font-display">Shop the look<span>.</span></h2>
+          <div className="sc-pieces" aria-live="polite" aria-atomic="true">
+            <p key={shot.id} className="sc-caption">{shot.caption}</p>
+            {pieces.map(p => {
+              const size = APPAREL_SIZES.find(sz => getSizeStock(p,sz) > 0);
+              return <a key={p.id} href={'/products/' + encodeURIComponent(p.slug)} onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault(); onShopProduct(p,size || 'L');
+              }}>
+                <img src={p.image} alt="" loading="lazy"/>
+                <span><strong>{p.name}</strong><small>{formatINR(p.priceINR)} &nbsp; · &nbsp; {size ? 'Choose size' : 'Sold out'}</small></span>
+                <ArrowUpRight aria-hidden size={20}/>
+              </a>;
+            })}
+            {!pieces.length && <a href="#shop">Browse the current drop <ArrowUpRight size={18}/></a>}
+          </div>
+          <div ref={strip} className="sc-frames" role="group" aria-label="Choose a look">
+            {shots.map((item,i) => <button key={item.id} type="button" aria-label={'Look ' + (i+1) + ' — ' + item.caption}
+              aria-pressed={i === frame} onClick={() => show(i)}><img alt="" src={item.src} loading="lazy"/></button>)}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function FitGuide({ size, onChoose }: { size?: ApparelSize; onChoose?: (size: ApparelSize) => void }) {
+  const [metric,setMetric] = useState(false);
+  const convert = (v: string) => (parseFloat(v) * (metric ? 2.54 : 1)).toFixed(1);
+  return <div className="sc-guide">
+    <div className="sc-guide-head">
+      <strong>Oversized tops</strong>
+      <div role="group" aria-label="Measurement units">
+        <button type="button" aria-pressed={!metric} onClick={() => setMetric(false)}>Inches</button>
+        <button type="button" aria-pressed={metric} onClick={() => setMetric(true)}>CM</button>
+      </div>
+    </div>
+    <p>Compare these garment measurements with a top you own.{onChoose && ' Tap a row to select a size.'}</p>
+    <div className="sc-fit-row sc-fit-head"><span>Size</span><span>Chest</span><span>Length</span><span>Shoulder</span>{!onChoose && <span>Height guide</span>}</div>
+    {SIZE_CHART_ROWS.map(row => {
+      const cells = <><strong>{row.size}</strong><span>{convert(row.chest)}</span><span>{convert(row.length)}</span><span>{convert(row.shoulder)}</span></>;
+      return onChoose ? <button type="button" key={row.size} className="sc-fit-row" aria-pressed={row.size === size}
+        onClick={() => onChoose(row.size as ApparelSize)}>{cells}</button>
+        : <div className="sc-fit-row" key={row.size}>{cells}<span>{row.fitNote}</span></div>;
+    })}
+  </div>;
+}
+
 export const CourtAndCircleSection: React.FC<CourtAndCircleSectionProps> = ({
+  catalog,
+  onShopProduct,
   vipPromoCode,
   vipDiscountPercent,
   onApplyVipCode,
@@ -65,92 +183,10 @@ export const CourtAndCircleSection: React.FC<CourtAndCircleSectionProps> = ({
 
   return (
     <>
-      {/* THE COURT: Minimal Editorial Lookbook & Oversized Size Chart */}
-      <section id="the-court" className="py-16 sm:py-20 border-t border-neutral-200 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#e0531f]">
-                The Court · Delhi Lookbook
-              </p>
-              <h2 className="font-display text-4xl sm:text-5xl uppercase text-[#111111] mt-1">
-                BUILT FOR CONCRETE &amp; CULTURE
-              </h2>
-            </div>
-            <p className="text-sm text-neutral-600 max-w-md">
-              Field-tested on Indian outdoor asphalt, heritage stone, and late-night transit.
-              Heavyweight fabrics engineered with boxy drop-shoulder geometry.
-            </p>
-          </div>
-
-          {/* Lookbook Mosaic */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {LOOKBOOK_SHOTS.map((shot) => (
-              <figure
-                key={shot.id}
-                className="bg-white border border-neutral-200 rounded-lg overflow-hidden group"
-              >
-                <div className="aspect-[4/3] overflow-hidden bg-[#f7f7f7]">
-                  <img
-                    src={shot.src}
-                    alt={shot.caption}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                </div>
-                <figcaption className="p-3.5 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#111111] truncate">{shot.caption}</span>
-                  <span className="text-neutral-500 shrink-0">{shot.location}</span>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-
-          {/* Oversized Size Chart */}
-          <div
-            id="size-chart"
-            className="bg-[#f8f8f8] border border-neutral-200 rounded-xl p-6 sm:p-8"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
-              <div>
-                <h3 className="font-display text-2xl sm:text-3xl uppercase text-[#111111]">
-                  OVERSIZED COURT FIT CHART
-                </h3>
-                <p className="text-xs text-neutral-600">
-                  Measurements in inches (garment laid flat). Size down for a closer athletic cut.
-                </p>
-              </div>
-              <span className="text-xs font-bold uppercase tracking-wider text-[#e0531f]">
-                Pre-Shrunk · Boxy Drape
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm tabular-nums">
-                <thead>
-                  <tr className="border-b border-neutral-200 text-xs uppercase tracking-wider text-neutral-500">
-                    <th className="py-3 pr-4">Size</th>
-                    <th className="py-3 px-4">Chest</th>
-                    <th className="py-3 px-4">Length</th>
-                    <th className="py-3 px-4">Shoulder</th>
-                    <th className="py-3 pl-4">Recommended Height</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200/80">
-                  {SIZE_CHART_ROWS.map((row) => (
-                    <tr key={row.size} className="hover:bg-white transition-colors">
-                      <td className="py-3 pr-4 font-bold text-[#e0531f]">{row.size}</td>
-                      <td className="py-3 px-4 text-[#111111]">{row.chest}</td>
-                      <td className="py-3 px-4 text-[#111111]">{row.length}</td>
-                      <td className="py-3 px-4 text-[#111111]">{row.shoulder}</td>
-                      <td className="py-3 pl-4 text-neutral-600">{row.fitNote}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+      <ShopTheLook catalog={catalog} onShopProduct={onShopProduct} />
+      <section id="size-chart" className="mx-auto max-w-4xl px-4 py-12 sm:py-16" aria-labelledby="chart-title">
+        <h2 id="chart-title" className="font-display text-3xl sm:text-5xl uppercase mb-5">Court fit guide</h2>
+        <FitGuide />
       </section>
 
       {/* OUR CIRCLE: VIP Community & Instant Promo Unlock */}

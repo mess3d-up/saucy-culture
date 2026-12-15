@@ -106,6 +106,25 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     });
   }, [totals, upiAvailable, settings.upiId, settings.upiMerchantName, pendingOrderRef]);
 
+  const drawer = React.useRef<HTMLDivElement>(null);
+  const closeControl = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeControl.current?.focus({preventScroll:true});
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  }, [open]);
+  React.useEffect(() => {
+    if (!open) return;
+    if (step === 'checkout') drawer.current?.querySelector<HTMLElement>('h2')?.focus({preventScroll:true});
+    else closeControl.current?.focus({preventScroll:true});
+  }, [open, step]);
+
   if (!open) return null;
 
   const handleClose = () => {
@@ -140,7 +159,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !totals || (paymentMethod === 'UPI_DIRECT' && !upiAvailable)) return;
+    if (step !== 'checkout' || submitting || !totals || (paymentMethod === 'UPI_DIRECT' && !upiAvailable)) return;
     setErrorMsg('');
 
     const validationError = validateCheckoutInput({
@@ -214,11 +233,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     ? Math.max(0, settings.freeShippingThresholdINR - (totals.subtotalINR - totals.discountINR))
     : settings.freeShippingThresholdINR;
 
+  const shippingProgress = settings.freeShippingThresholdINR > 0
+    ? Math.max(0, Math.min(100, 100 * (1 - remainingForFreeShipping / settings.freeShippingThresholdINR))) : 100;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex justify-end"
+      className="sc-cart fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex justify-end"
       role="dialog"
       aria-modal="true"
+      ref={drawer}
+      onClick={e => { if (e.target === e.currentTarget && step === 'bag') handleClose(); }}
+      onKeyDown={e => {
+        if (e.key === 'Escape' && !submitting) { e.preventDefault(); handleClose(); return; }
+        if (e.key !== 'Tab') return;
+        const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]'))
+          .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        if (!controls.length) return;
+        const first = controls[0], last = controls[controls.length-1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }}
       aria-label="Shopping bag and checkout"
     >
       <div className="w-full max-w-lg bg-white border-l border-neutral-200 h-full flex flex-col shadow-2xl text-[#111111]">
@@ -226,7 +260,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         <div className="px-5 py-4 bg-neutral-50 border-b border-neutral-200 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="w-5 h-5 text-[#e0531f]" />
-            <h2 className="font-display text-2xl uppercase text-[#111111] tracking-wide">
+            <h2 tabIndex={-1} className="font-display text-2xl uppercase text-[#111111] tracking-wide">
               {step === 'bag'
                 ? 'Your Bag'
                 : step === 'checkout'
@@ -238,7 +272,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             type="button"
             onClick={handleClose}
             disabled={submitting}
-            aria-label="Close shopping bag"
+            ref={closeControl} aria-label="Close shopping bag"
             className="p-1.5 rounded hover:bg-neutral-200 text-neutral-700 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -246,7 +280,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         </div>
 
         {/* Drawer Body */}
-        <div key={step} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
+        <div key={step} className="sc-cart-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-5">
           {step === 'confirmed' && confirmedReceipt ? (
             <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-6 space-y-5">
               <div className="flex items-center gap-3 text-emerald-700">
@@ -354,7 +388,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 </div>
               ) : (
               <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 text-xs">
-                <div className="flex items-center gap-2 text-[#111111] font-semibold">
+                <div aria-live="polite" className="flex items-center gap-2 text-[#111111] font-semibold">
                   <Truck className="w-4 h-4 text-[#e0531f]" />
                   {remainingForFreeShipping === 0 ? (
                     <span>Free Pan-India Shipping Unlocked</span>
@@ -363,6 +397,11 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       Add {formatINR(remainingForFreeShipping)} more for free shipping across India
                     </span>
                   )}
+                </div>
+                <div className="sc-shipping-meter" role="progressbar" aria-label="Free shipping progress"
+                  aria-valuenow={Math.round(shippingProgress)} aria-valuemin={0} aria-valuemax={100}
+                  data-complete={remainingForFreeShipping === 0}>
+                  <span style={{transform:'scaleX(' + shippingProgress / 100 + ')'}} />
                 </div>
               </div>
 
@@ -427,28 +466,29 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 })}
               </ul>
 
-              {/* Stepping Away Lead-Gen + Instant 10% Off Hook */}
-              <div className="bg-orange-50/70 border border-[#e0531f]/35 rounded-lg p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#111111]">
-                    Stepping away? Lock {settings.vipDiscountPercent}% OFF + Drop Alerts
-                  </p>
-                  <p className="text-[11px] text-neutral-600">
-                    Reserve your bag &amp; get instant {settings.vipPromoCode} discount alerts.
-                  </p>
+              {!totals?.appliedPromoCode && settings.vipPromoCode?.trim() && settings.vipDiscountPercent > 0 && (
+                <div className="bg-orange-50/70 border border-[#e0531f]/35 rounded-lg p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#111111]">
+                      Get {settings.vipDiscountPercent}% off
+                    </p>
+                    <p className="text-[11px] text-neutral-600">
+                      Join Our Circle for drop alerts and a code for your bag.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClose();
+                      onOpenLeadAlerts();
+                    }}
+                    className="px-3 py-2 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    Claim {settings.vipDiscountPercent}% Off
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleClose();
-                    onOpenLeadAlerts();
-                  }}
-                  className="px-3 py-2 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5" />
-                  Claim {settings.vipDiscountPercent}% Off
-                </button>
-              </div>
+              )}
 
               {/* VIP Promo Input */}
               <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 space-y-2">
@@ -511,7 +551,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     Full Name
                   </label>
                   <input
-                    id="chk-name"
+                    id="chk-name" autoComplete="shipping name"
                     type="text"
                     required
                     value={customerName}
@@ -575,7 +615,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     City / State
                   </label>
                   <input
-                    id="chk-city"
+                    id="chk-city" autoComplete="shipping address-level2"
                     type="text"
                     required
                     value={city}
@@ -593,7 +633,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     Delivery Address
                   </label>
                   <textarea
-                    id="chk-address"
+                    id="chk-address" autoComplete="shipping street-address"
                     required
                     rows={2}
                     value={shippingAddr}
@@ -710,7 +750,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         {errorMsg && step !== 'confirmed' && <p role="alert" className="bg-red-50 px-5 py-3 text-sm text-red-800">{errorMsg}</p>}
         {/* Sticky Drawer Footer Summary */}
         {items.length > 0 && step !== 'confirmed' && totals && (
-          <div className="p-5 bg-neutral-50 border-t border-neutral-200 space-y-3">
+          <div className="sc-cart-totals p-5 bg-neutral-50 border-t border-neutral-200 space-y-3">
             <div className="space-y-1.5 text-xs tabular-nums">
               <div className="flex justify-between text-neutral-600">
                 <span>Subtotal</span>
@@ -734,14 +774,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
             {step === 'bag' ? (
               <button
+                key="open-checkout"
                 type="button"
-                onClick={() => { setErrorMsg(''); setStep('checkout'); }}
+                onClick={(e) => {
+                  // Opening the form must never activate its submit button in the same click.
+                  e.preventDefault();
+                  setErrorMsg('');
+                  setStep('checkout');
+                }}
                 className="w-full py-3.5 px-6 rounded bg-[#111111] hover:bg-[#e0531f] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
               >
                 Proceed to Checkout
               </button>
             ) : (
               <button
+                key="place-order"
                 type="submit"
                 form="checkout-form"
                 disabled={submitting}
