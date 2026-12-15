@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { BellRing, CheckCircle2, Heart, ShoppingBag, Trash2, X } from 'lucide-react';
 import { saveRestockAlert } from '../lib/api';
-import { subscribeBrowserBackgroundPush } from '../lib/pushClient';
+import { subscribeBrowserBackgroundPush, usePushAvailable } from '../lib/pushClient';
 import type { ApparelSize, Product, WishlistItem } from '../types/store';
 import { formatINR, getSizeStock, validateLeadContact } from '../utils/commerce';
 
@@ -14,7 +14,7 @@ interface WishlistRestockModalProps {
   vipDiscountPercent: number;
   onClose: () => void;
   onRemoveWishlistItem: (productId: string, size: ApparelSize) => void;
-  onMoveToCart: (product: Product, size: ApparelSize) => void;
+  onMoveToCart: (product: Product, size: ApparelSize) => boolean;
   onApplyVipCode: (code: string) => void;
   onOpenCart: () => void;
 }
@@ -50,6 +50,7 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
     setAlertSavedFor(null);
   }, [focusItem, open]);
 
+  const pushAvailable = usePushAvailable(open);
   if (!open) return null;
 
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
@@ -89,10 +90,10 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
         productName: activeAlertTarget.product.name,
         size: activeAlertTarget.size,
         contact: validated.normalized,
-        pushEnabled: enablePush,
+        pushEnabled: pushAvailable && enablePush,
       });
 
-      if (enablePush) {
+      if (pushAvailable && enablePush) {
         await subscribeBrowserBackgroundPush({
           contact: validated.normalized,
           topic: 'RESTOCK',
@@ -104,11 +105,6 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
       onApplyVipCode(vipPromoCode);
       setAlertSavedFor(`${activeAlertTarget.product.name} (${activeAlertTarget.size})`);
 
-      if (enablePush && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification(`Saucy Culture Restock Alert Locked`, {
-          body: `We'll ping you the second ${activeAlertTarget.product.name} (${activeAlertTarget.size}) drops back + ${vipDiscountPercent}% OFF with ${vipPromoCode}.`,
-        });
-      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save alert right now.');
     } finally {
@@ -205,7 +201,7 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
                       </button>
                     </div>
 
-                    <label className="inline-flex items-center gap-2 text-xs text-neutral-700 cursor-pointer">
+                    {pushAvailable && (<label className="inline-flex items-center gap-2 text-xs text-neutral-700 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={enablePush}
@@ -213,7 +209,7 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
                         className="accent-[#e0531f]"
                       />
                       Also send instant browser push notification when restocked
-                    </label>
+                    </label>)}
 
                     {errorMsg && <p className="text-xs text-red-600 font-medium">{errorMsg}</p>}
                   </form>
@@ -261,7 +257,7 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
                         <p className="text-xs text-neutral-600 tabular-nums">
                           Size {item.size} · {formatINR(liveProd?.priceINR ?? item.priceINR)} ·{' '}
                           <span className={inStock ? 'text-emerald-700 font-semibold' : 'text-[#e0531f] font-semibold'}>
-                            {inStock ? `${currentStock} back in stock` : 'Sold Out'}
+                            {inStock ? `${currentStock} in stock` : 'Sold Out'}
                           </span>
                         </p>
                       </div>
@@ -271,7 +267,7 @@ export const WishlistRestockModal: React.FC<WishlistRestockModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              onMoveToCart(liveProd, item.size);
+                              if (!onMoveToCart(liveProd, item.size)) return;
                               onRemoveWishlistItem(item.productId, item.size);
                               onClose();
                               onOpenCart();
