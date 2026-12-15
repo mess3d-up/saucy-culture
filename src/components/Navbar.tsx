@@ -37,7 +37,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     <>
       {!bannerDismissed && (
         <div className="bg-[#111111] text-white text-[11px] font-semibold tracking-[0.14em] uppercase px-4 py-2 flex items-center justify-center relative">
-          <p className="text-center pr-6 truncate">{announcementText}</p>
+          <p className="text-center px-5 text-[10px] sm:text-[11px] leading-relaxed text-balance">{announcementText}</p>
           <button
             type="button"
             onClick={() => setBannerDismissed(true)}
@@ -61,9 +61,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               src={MASCOT_GORILLA_IMG}
               alt="Saucy Culture Mascot"
               referrerPolicy="no-referrer"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded object-cover border border-neutral-200 bg-neutral-100"
+              className="hidden min-[390px]:block w-8 h-8 sm:w-9 sm:h-9 rounded object-cover border border-neutral-200 bg-neutral-100"
             />
-            <span className="font-graffiti text-[17px] sm:text-2xl tracking-wide text-[#111111] leading-none">
+            <span className="font-graffiti text-[14px] min-[390px]:text-[16px] sm:text-2xl tracking-wide text-[#111111] leading-none">
               SAUCY CULTURE
             </span>
           </button>
@@ -71,7 +71,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Zone 2: Single-line Navigation Links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden lg:flex items-center gap-6 text-xs font-bold tracking-[0.12em] uppercase text-neutral-700"
+            className="hidden xl:flex items-center gap-5 text-xs font-bold tracking-[0.12em] uppercase text-neutral-700"
           >
             <button
               type="button"
@@ -129,7 +129,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
-              onClick={onOpenWishlist}
+              onClick={() => { setMobileMenuOpen(false); onOpenWishlist(); }}
               aria-label={`Open wishlist (${wishlistCount} saved)`}
               className="relative flex items-center gap-1 sm:gap-1.5 bg-white hover:bg-neutral-50 border border-neutral-300 text-[#111111] px-2 sm:px-3 py-1.5 sm:py-2 rounded text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -148,8 +148,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
-              onClick={onOpenCart}
-              aria-label={`Open shopping bag (${cartCount} items)`}
+              onClick={() => { setMobileMenuOpen(false); onOpenCart(); }}
+              aria-label={`Open shopping bag (${cartCount} ${cartCount === 1 ? 'item' : 'items'})`}
               className="relative flex items-center gap-1.5 sm:gap-2 bg-[#111111] hover:bg-[#e0531f] text-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ShoppingBag className="w-4 h-4" />
@@ -167,7 +167,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle mobile navigation"
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden p-1.5 sm:p-2 rounded bg-neutral-100 border border-neutral-200 text-[#111111] shrink-0"
+              className="xl:hidden p-1.5 sm:p-2 rounded bg-neutral-100 border border-neutral-200 text-[#111111] shrink-0"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -176,13 +176,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Mobile Drawer Menu */}
         {mobileMenuOpen && (
-          <div className="lg:hidden border-t border-neutral-200 bg-white px-4 py-4 space-y-3">
+          <div className="xl:hidden border-t border-neutral-200 bg-white px-4 py-4 space-y-3">
             <div className="flex items-center bg-neutral-100 border border-neutral-200 rounded px-3 py-2">
               <Search className="w-4 h-4 text-neutral-500 mr-2 shrink-0" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') handleLinkClick('shop');
+                }}
+                aria-label="Search the collection"
                 placeholder="Search jerseys, hoodies, shorts..."
                 className="bg-transparent text-sm text-[#111111] placeholder:text-neutral-500 focus:outline-none w-full"
               />
