@@ -99,7 +99,8 @@ function StorefrontApp() {
     const url = 'https://www.saucyculture.in' + (selectedProduct ? productPath : '/');
     document.title = viewMode === 'admin' ? 'Store admin | Saucy Culture' : title;
     document.querySelector('link[rel="canonical"]')?.setAttribute('href', url);
-    const description = selectedProduct ? (selectedProduct.description || selectedProduct.spec || selectedProduct.name).slice(0,158) : 'Shop Saucy Culture basketball jerseys, mesh shorts, heavyweight hoodies and oversized tees from New Delhi. Cash on delivery across India.';
+    const detail = selectedProduct ? (selectedProduct.description || selectedProduct.spec || selectedProduct.name).replace(/\s+/g, ' ').trim() : '';
+    const description = selectedProduct ? (detail.length > 158 ? detail.slice(0,155).replace(/\s+\S*$/, '') + '…' : detail) : 'Shop Saucy Culture basketball jerseys, mesh shorts, heavyweight hoodies and oversized tees from New Delhi. Cash on delivery across India.';
     document.querySelector('meta[name="description"]')?.setAttribute('content', description);
     const preview = {
       title, url, description, type: selectedProduct ? 'product' : 'website',
@@ -110,14 +111,20 @@ function StorefrontApp() {
       document.querySelector('meta[property="og:' + key + '"]')?.setAttribute('content', value);
     }
     const schema = document.getElementById('page-schema');
-    if (schema) schema.textContent = JSON.stringify(selectedProduct ? {
+    if (schema) schema.textContent = JSON.stringify(selectedProduct ? [{
+      '@context':'https://schema.org', '@type':'BreadcrumbList', itemListElement:[
+        {'@type':'ListItem', position:1, name:'Saucy Culture', item:'https://www.saucyculture.in/'},
+        {'@type':'ListItem', position:2, name:selectedProduct.name, item:url},
+      ],
+    }, {
       '@context':'https://schema.org', '@type':'Product', name:selectedProduct.name,
-      url, description:selectedProduct.description || description, image:[preview.image], category:selectedProduct.category,
+      url, description:detail, image:[preview.image], category:selectedProduct.category,
       brand:{'@type':'Brand',name:'Saucy Culture'},
       offers:{'@type':'Offer', url, price:selectedProduct.priceINR, priceCurrency:'INR',
+        seller:{'@type':'OnlineStore','@id':'https://www.saucyculture.in/#store',name:'Saucy Culture',url:'https://www.saucyculture.in/'},
         availability: 'https://schema.org/' + (APPAREL_SIZES.some(size => getSizeStock(selectedProduct, size) > 0) ? 'InStock' : 'OutOfStock')},
-    } : { '@context':'https://schema.org', '@type':'WebSite', name:'Saucy Culture', url, inLanguage:'en-IN',
-      publisher:{'@type':'Organization',name:'Saucy Culture',url,logo:'https://www.saucyculture.in/src/assets/images/mascot_sc_gorilla_1794886206502.jpg'} });
+    }] : { '@context':'https://schema.org', '@type':'WebSite', name:'Saucy Culture', url, inLanguage:'en-IN',
+      publisher:{'@type':'OnlineStore','@id':url+'#store',name:'Saucy Culture',areaServed:'IN',url,logo:'https://www.saucyculture.in/src/assets/images/mascot_sc_gorilla_1794886206502.jpg'} });
   }, [productPath, selectedProduct, viewMode]);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
