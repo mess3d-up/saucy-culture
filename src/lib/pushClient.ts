@@ -1,4 +1,23 @@
+import { useEffect, useState } from 'react';
 import type { ApparelSize } from '../types/store';
+
+export function usePushAvailable(open: boolean): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!open || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const controller = new AbortController();
+    fetch('/api/push/public-key', { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!controller.signal.aborted) setAvailable(Boolean(data?.configured && data.publicKey));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAvailable(false);
+      });
+    return () => controller.abort();
+  }, [open]);
+  return available;
+}
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
