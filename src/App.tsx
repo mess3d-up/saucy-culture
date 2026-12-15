@@ -1,3 +1,4 @@
+import { ArrowLeft, ArrowRight, GalleryHorizontalEnd, Grid2X2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CourtAndCircleSection } from './components/CourtAndCircleSection';
@@ -274,6 +275,39 @@ function StorefrontApp() {
     });
   }, [activeProducts, activeCategory, activeCollection, searchQuery, sizeFilter, sortOrder]);
 
+  const [swipeView, setSwipeView] = useState(false);
+  const rail = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; left: number; moved: boolean } | null>(null);
+  const [progress, setProgress] = useState({ fraction: 0, visible: 1 });
+  const useRail = swipeView && filteredProducts.length > 1;
+  const layoutKey = filteredProducts.map(item => item.id).join('|') + sizeFilter;
+  const readRail = useCallback(() => {
+    const node = rail.current;
+    if (!node || !node.clientWidth) return;
+    const range = node.scrollWidth - node.clientWidth;
+    const fraction = range > 1 ? Math.max(0, Math.min(1, node.scrollLeft / range)) : 0;
+    setProgress({ fraction, visible: node.clientWidth / node.scrollWidth });
+  }, []);
+  useEffect(() => {
+    const node = rail.current;
+    if (!useRail || !node) return;
+    node.scrollLeft = 0;
+    readRail();
+    const observer = new ResizeObserver(readRail);
+    observer.observe(node);
+    return () => { observer.disconnect(); drag.current = null; };
+  }, [useRail, layoutKey, readRail, storeStatus]);
+  const moveRail = (amount: number) => {
+    const node = rail.current;
+    if (!node || node.children.length < 2) return;
+    const stride = (node.children[1] as HTMLElement).offsetLeft - (node.children[0] as HTMLElement).offsetLeft;
+    node.scrollBy({ left: stride * amount, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
+  const stopDrag = () => {
+    rail.current?.removeAttribute('data-dragging');
+    drag.current = null;
+  };
+
   const handleAddToCart = (product: Product, size: ApparelSize) => {
     const live = activeProducts.find((p) => p.id === product.id);
     const limit = live ? Math.min(10, getSizeStock(live, size)) : 0;
@@ -488,9 +522,15 @@ function StorefrontApp() {
               <h2 id="shop-title" className="font-display text-4xl md:text-6xl uppercase tracking-tight">
                 {searchQuery.trim() ? 'Search results' : activeCategory === 'All' ? 'Shop the drop' : activeCategory}<span className="text-[#ee541d]">.</span>
               </h2>
-              <span role="status" className="text-xs font-bold text-neutral-600 mb-1 whitespace-nowrap">
-                {storeStatus === 'ready' && filteredProducts.length + (filteredProducts.length === 1 ? ' style' : ' styles')}
-              </span>
+              <div className="sc-layout-tools">
+                <span role="status" className="text-xs font-bold text-neutral-600 whitespace-nowrap">
+                  {storeStatus === 'ready' && filteredProducts.length + (filteredProducts.length === 1 ? ' style' : ' styles')}
+                </span>
+                {filteredProducts.length > 1 && <div className="sc-layout" role="group" aria-label="Product layout">
+                  <button type="button" aria-pressed={!swipeView} onClick={() => setSwipeView(false)}><Grid2X2 size={15} aria-hidden />Grid</button>
+                  <button type="button" aria-pressed={swipeView} onClick={() => setSwipeView(true)}><GalleryHorizontalEnd size={16} aria-hidden />Swipe</button>
+                </div>}
+              </div>
             </div>
             <div className="shop-toolbar">
               <div className="shop-categories" role="group" aria-label="Filter by apparel category">
@@ -545,7 +585,40 @@ function StorefrontApp() {
                 </button>
               </div>
             ) : (
-              <div className="shop-grid">
+              <>
+              {useRail && <div className="sc-rail-tools">
+                <span>Swipe the drop</span>
+                <div aria-hidden="true"><i style={{width: progress.visible * 100 + '%', left: progress.fraction * (1 - progress.visible) * 100 + '%'}} /></div>
+                <button type="button" aria-label="Previous styles" disabled={progress.fraction < .002} onClick={() => moveRail(-1)}><ArrowLeft size={18}/></button>
+                <button type="button" aria-label="Next styles" disabled={progress.visible >= 1 || progress.fraction > .998} onClick={() => moveRail(1)}><ArrowRight size={18}/></button>
+              </div>}
+              <div className={useRail ? 'shop-grid sc-rail' : 'shop-grid'} ref={rail}
+                tabIndex={useRail ? 0 : undefined} role={useRail ? 'region' : undefined}
+                aria-label={useRail ? 'Swipe through products' : undefined}
+                onScroll={useRail ? readRail : undefined}
+                onKeyDown={e => {
+                  if (!useRail || e.target !== e.currentTarget) return;
+                  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault(); moveRail(e.key === 'ArrowRight' ? 1 : -1);
+                  }
+                }}
+                onDragStart={e => { if (useRail) e.preventDefault(); }}
+                onPointerDown={e => {
+                  if (!useRail || e.pointerType !== 'mouse' || e.button !== 0 || (e.target as Element).closest('button')) return;
+                  drag.current = { id: e.pointerId, x: e.clientX, left: e.currentTarget.scrollLeft, moved: false };
+                }}
+                onPointerMove={e => {
+                  const p = drag.current;
+                  if (!p || p.id !== e.pointerId || !e.buttons) return;
+                  const distance = e.clientX - p.x;
+                  if (!p.moved && Math.abs(distance) < 7) return;
+                  p.moved = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.currentTarget.dataset.dragging = 'true';
+                  e.currentTarget.scrollLeft = p.left - distance;
+                }}
+                onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
+                onPointerLeave={() => { if (!drag.current?.moved) stopDrag(); }}>
                 {filteredProducts.map((product) => (
                   <ProductCard
                     key={product.id + sizeFilter}
@@ -559,6 +632,7 @@ function StorefrontApp() {
                   />
                 ))}
               </div>
+              </>
             )}
           </div>
         </section>
