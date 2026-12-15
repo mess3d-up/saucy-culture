@@ -7,6 +7,7 @@ import {
   calculateAuthoritativeTotals,
   findRestockedWishlistItems,
   formatINR,
+  isUpiAvailable,
   generateOrderNumber,
   generateTrackingToken,
   getOrderTimelineStep,
@@ -15,7 +16,7 @@ import {
   validateCheckoutInput,
   validateLeadContact,
   validatePushEndpointUrl,
-} from './commerce';
+} from './commerce.js';
 import type { Product, StoreSettings } from '../types/store';
 
 const sampleSettings: StoreSettings = {
@@ -272,4 +273,14 @@ test('findRestockedWishlistItems detects wishlisted out-of-stock sizes now in st
     discountPercent: 10,
   });
   assert.ok(restockPitch.title.includes('BACK IN STOCK'));
+});
+
+test('checkout respects maintenance and skips unconfigured UPI IDs', () => {
+  const line = { productId: 'camo-jersey', name: 'Jersey', image: '', size: 'L' as const, qty: 1, priceINR: 1899 };
+  assert.throws(() => calculateAuthoritativeTotals(
+    [line], sampleCatalog, { ...sampleSettings, maintenanceMode: true }, ''
+  ), /paused/);
+  assert.equal(isUpiAvailable(''), false);
+  assert.equal(isUpiAvailable('saucyculture@upi'), false);
+  assert.equal(isUpiAvailable('shop@okaxis'), true);
 });
