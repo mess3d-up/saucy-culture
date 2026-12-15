@@ -81,7 +81,8 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({ topic, settings, onClo
                 contact lists.
               </p>
               <p>
-                Support Desk: {settings.supportEmail} · WhatsApp +{settings.supportWhatsapp}
+                Support Desk: <a className="underline" href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
+              {settings.supportWhatsapp && <span> · WhatsApp +{settings.supportWhatsapp}</span>}
               </p>
             </>
           )}
