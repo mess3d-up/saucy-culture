@@ -9,7 +9,7 @@ import {
   type Product,
   type StoreSettings,
   type WishlistItem,
-} from '../types/store';
+} from '../types/store.js';
 
 export function formatINR(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -25,6 +25,11 @@ export function getTotalStock(product: Product): number {
 
 export function getSizeStock(product: Product, size: ApparelSize): number {
   return Math.max(0, product.stockBySize[size] ?? 0);
+}
+
+export function isUpiAvailable(upiId: string): boolean {
+  const id = upiId.trim().toLowerCase();
+  return id !== 'saucyculture@upi' && /^[\w.-]+@[\w.-]+$/.test(id);
 }
 
 export function slugifyProductName(name: string): string {
@@ -94,6 +99,10 @@ export function calculateAuthoritativeTotals(
   }
   if (cartItems.length > 30) {
     throw new Error('Too many cart lines in one order.');
+  }
+
+  if (settings.maintenanceMode) {
+    throw new Error('Checkout is paused while we update the store.');
   }
 
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
@@ -197,7 +206,7 @@ export function validateCheckoutInput(input: CheckoutInput): string | null {
   if (input.paymentMethod === 'UPI_DIRECT') {
     const ref = input.upiRef.trim();
     if (!/^[a-zA-Z0-9]{6,40}$/.test(ref)) {
-      return 'Enter your 12-digit UPI UTR / transaction reference (6–40 alphanumeric chars).';
+      return 'Enter your UPI UTR / transaction reference (6–40 alphanumeric chars).';
     }
   }
   return null;
@@ -346,7 +355,7 @@ export function buildAbandonedCartPitch(params: {
 
   return {
     title: `YO! LOCK YOUR ${pct}% OFF BEFORE YOUR SIZE VANISHES`,
-    body: `Your ${itemPhrase} is still sitting in the bag. Hit checkout right now with code ${code} for an instant ${pct}% OFF — zero-fee UPI & COD ready!`,
+    body: `Your ${itemPhrase} is still sitting in the bag. Hit checkout right now with code ${code} for an instant ${pct}% OFF.`,
   };
 }
 
