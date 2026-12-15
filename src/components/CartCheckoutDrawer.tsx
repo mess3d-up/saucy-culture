@@ -159,7 +159,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !totals || (paymentMethod === 'UPI_DIRECT' && !upiAvailable)) return;
+    if (step !== 'checkout' || submitting || !totals || (paymentMethod === 'UPI_DIRECT' && !upiAvailable)) return;
     setErrorMsg('');
 
     const validationError = validateCheckoutInput({
@@ -466,28 +466,29 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 })}
               </ul>
 
-              {/* Stepping Away Lead-Gen + Instant 10% Off Hook */}
-              <div className="bg-orange-50/70 border border-[#e0531f]/35 rounded-lg p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#111111]">
-                    Stepping away? Lock {settings.vipDiscountPercent}% OFF + Drop Alerts
-                  </p>
-                  <p className="text-[11px] text-neutral-600">
-                    Reserve your bag &amp; get instant {settings.vipPromoCode} discount alerts.
-                  </p>
+              {!totals?.appliedPromoCode && settings.vipPromoCode?.trim() && settings.vipDiscountPercent > 0 && (
+                <div className="bg-orange-50/70 border border-[#e0531f]/35 rounded-lg p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#111111]">
+                      Get {settings.vipDiscountPercent}% off
+                    </p>
+                    <p className="text-[11px] text-neutral-600">
+                      Join Our Circle for drop alerts and a code for your bag.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClose();
+                      onOpenLeadAlerts();
+                    }}
+                    className="px-3 py-2 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    Claim {settings.vipDiscountPercent}% Off
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleClose();
-                    onOpenLeadAlerts();
-                  }}
-                  className="px-3 py-2 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5" />
-                  Claim {settings.vipDiscountPercent}% Off
-                </button>
-              </div>
+              )}
 
               {/* VIP Promo Input */}
               <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 space-y-2">
@@ -773,14 +774,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
             {step === 'bag' ? (
               <button
+                key="open-checkout"
                 type="button"
-                onClick={() => { setErrorMsg(''); setStep('checkout'); }}
+                onClick={(e) => {
+                  // Opening the form must never activate its submit button in the same click.
+                  e.preventDefault();
+                  setErrorMsg('');
+                  setStep('checkout');
+                }}
                 className="w-full py-3.5 px-6 rounded bg-[#111111] hover:bg-[#e0531f] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
               >
                 Proceed to Checkout
               </button>
             ) : (
               <button
+                key="place-order"
                 type="submit"
                 form="checkout-form"
                 disabled={submitting}
