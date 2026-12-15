@@ -25,7 +25,7 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { formatINR, getSizeStock, isUpiAvailable } from './utils/commerce';
+import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies } from './utils/commerce';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
   default: module.AdminDashboard,
@@ -122,11 +122,12 @@ function StorefrontApp() {
       url, description:detail, image:[preview.image], category:selectedProduct.category,
       brand:{'@type':'Brand',name:'Saucy Culture'},
       offers:{'@type':'Offer', url, price:selectedProduct.priceINR, priceCurrency:'INR',
+        ...merchantPolicies(selectedProduct.priceINR, settings),
         seller:{'@type':'OnlineStore','@id':'https://www.saucyculture.in/#store',name:'Saucy Culture',url:'https://www.saucyculture.in/'},
         availability: 'https://schema.org/' + (APPAREL_SIZES.some(size => getSizeStock(selectedProduct, size) > 0) ? 'InStock' : 'OutOfStock')},
     }] : { '@context':'https://schema.org', '@type':'WebSite', name:'Saucy Culture', url, inLanguage:'en-IN',
       publisher:{'@type':'OnlineStore','@id':url+'#store',name:'Saucy Culture',areaServed:'IN',url,logo:'https://www.saucyculture.in/src/assets/images/mascot_sc_gorilla_1794886206502.jpg'} });
-  }, [productPath, selectedProduct, viewMode]);
+  }, [productPath, selectedProduct, viewMode, settings]);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
   const [trackTokenPrefill, setTrackTokenPrefill] = useState('');
