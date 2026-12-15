@@ -59,6 +59,8 @@ function StorefrontApp() {
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [sizeFilter, setSizeFilter] = useState<ApparelSize | ''>('');
+  const [sortOrder, setSortOrder] = useState('featured');
   const [activeCategory, setActiveCategory] = useState<'All' | ApparelCategory>('All');
   const [activeCollection, setActiveCollection] = useState<string>('All Drops');
 
@@ -72,6 +74,7 @@ function StorefrontApp() {
     size: ApparelSize;
   } | null>(null);
   const [leadModalOpen, setLeadModalOpen] = useState(false);
+  const [detailSize, setDetailSize] = useState<ApparelSize | undefined>();
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
@@ -111,8 +114,9 @@ function StorefrontApp() {
       setSettings({
         ...cfg,
         supportWhatsapp: cfg.supportWhatsapp.replace(/\D/g, '') === '919876543210' ? '' : cfg.supportWhatsapp,
-        announcementText: isUpiAvailable(cfg.upiId) ? cfg.announcementText :
-          cfg.announcementText.replace('COD & ZERO-FEE UPI AVAILABLE', 'COD AVAILABLE'),
+        announcementText: /upi/i.test(cfg.announcementText)
+          ? 'Cash on delivery · ' + (cfg.freeShippingThresholdINR > 0 ? 'Free shipping from ₹' + cfg.freeShippingThresholdINR.toLocaleString('en-IN') : 'Pan-India shipping')
+          : cfg.announcementText,
       });
       setSelectedProduct((selected) => prods.find((p) => p.active && p.id === selected?.id) ?? null);
       setStoreStatus('ready');
@@ -170,18 +174,18 @@ function StorefrontApp() {
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const scrollToSection = (sectionId: string) => {
     if (viewMode !== 'store') {
       navigateMode('store');
       window.setTimeout(() => {
-        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto' });
       }, 100);
       return;
     }
-    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto' });
   };
 
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
@@ -191,18 +195,32 @@ function StorefrontApp() {
     return ['All Drops', ...unique];
   }, [activeProducts]);
 
+  const browse = (category: ApparelCategory | 'All' = 'All') => {
+    setSearchQuery('');
+    setSizeFilter('');
+    setSortOrder('featured');
+    setActiveCollection('All Drops');
+    setActiveCategory(category);
+    scrollToSection('shop');
+  };
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activeProducts.filter((p) => {
       if (activeCategory !== 'All' && p.category !== activeCategory) return false;
       if (activeCollection !== 'All Drops' && p.collection !== activeCollection) return false;
+      if (sizeFilter && getSizeStock(p, sizeFilter) < 1) return false;
       if (q) {
         const hay = `${p.name} ${p.category} ${p.collection} ${p.spec}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
+    }).sort((a, b) => {
+      if (sortOrder === 'low') return a.priceINR - b.priceINR;
+      if (sortOrder === 'high') return b.priceINR - a.priceINR;
+      return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
     });
-  }, [activeProducts, activeCategory, activeCollection, searchQuery]);
+  }, [activeProducts, activeCategory, activeCollection, searchQuery, sizeFilter, sortOrder]);
 
   const handleAddToCart = (product: Product, size: ApparelSize) => {
     const live = activeProducts.find((p) => p.id === product.id);
@@ -358,7 +376,7 @@ function StorefrontApp() {
               onClick={() => navigateMode('admin')}
               className="px-5 py-2.5 rounded bg-neutral-900 border border-neutral-700 hover:border-white text-xs font-bold uppercase tracking-wider cursor-pointer"
             >
-              Admin Console
+              Staff sign in
             </button>
           </div>
         </div>
@@ -373,14 +391,19 @@ function StorefrontApp() {
   }
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-white text-[#111111] flex flex-col">
+    <div className="storefront min-h-screen overflow-x-clip bg-white text-[#111111] flex flex-col">
       <Navbar
         announcementText={storeStatus === 'loading' ? 'SAUCY CULTURE' : storeStatus === 'offline' ? 'INVENTORY TEMPORARILY UNAVAILABLE' : settings.announcementText}
         searchQuery={searchQuery}
         onSearchChange={(val) => {
           setSearchQuery(val);
           if (val.trim()) {
-            document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            setActiveCategory('All');
+            setActiveCollection('All Drops');
+            setSizeFilter('');
+          }
+          if (val.trim()) {
+            document.getElementById('shop')?.scrollIntoView({ behavior: 'auto', block: 'start' });
           }
         }}
         cartCount={totalBagCount}
@@ -395,72 +418,56 @@ function StorefrontApp() {
           setTrackTokenPrefill('');
           setTrackModalOpen(true);
         }}
-        onNavigateSection={scrollToSection}
+        onNavigateSection={id => id === 'shop' ? browse() : scrollToSection(id)}
       />
 
       <main className="flex-1">
         <HeroSection
           heroTitle={settings.heroTitle}
           heroSubtitle={settings.heroSubtitle}
-          onShopDrop={() => scrollToSection('shop')}
+          categories={Array.from(new Set(activeProducts.map(p => p.category)))}
+          onShopDrop={browse}
           onExploreCourt={() => scrollToSection('the-court')}
         />
 
-        {/* SHOP & COLLECTIONS CATALOG — Pure minimal white studio gallery matching reference */}
-        <section id="shop" className="py-14 sm:py-18 bg-white">
-          <div id="collections" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-neutral-200 pb-6">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#e0531f]">
-                  Saucy Culture · Drop Catalogue
-                </p>
-                <h2 className="font-display text-4xl sm:text-5xl uppercase text-[#111111] mt-1">
-                  SHOP NEW ARRIVALS
-                </h2>
+        <section id="shop" className="py-10 md:py-16 bg-white" aria-labelledby="shop-title">
+          <div id="collections" className="max-w-[1450px] mx-auto px-3.5 sm:px-6 lg:px-12 space-y-5 md:space-y-7">
+            <div className="flex items-end justify-between gap-3">
+              <h2 id="shop-title" className="font-display text-4xl md:text-6xl uppercase tracking-tight">
+                {searchQuery.trim() ? 'Search results' : activeCategory === 'All' ? 'Shop the drop' : activeCategory}<span className="text-[#ee541d]">.</span>
+              </h2>
+              <span role="status" className="text-xs font-bold text-neutral-600 mb-1 whitespace-nowrap">
+                {storeStatus === 'ready' && filteredProducts.length + (filteredProducts.length === 1 ? ' style' : ' styles')}
+              </span>
+            </div>
+            <div className="shop-toolbar">
+              <div className="shop-categories" role="group" aria-label="Filter by apparel category">
+                {(['All', ...APPAREL_CATEGORIES] as const).map(cat => (
+                  <button key={cat} type="button" aria-pressed={activeCategory === cat} onClick={() => setActiveCategory(cat)}>{cat}</button>
+                ))}
               </div>
-
-              {/* Filter Controls: Category + Collection */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <div
-                  className="flex flex-wrap items-center gap-1 p-1 bg-neutral-100 border border-neutral-200 rounded-lg"
-                  role="tablist"
-                  aria-label="Filter by apparel category"
-                >
-                  {(['All', ...APPAREL_CATEGORIES] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeCategory === cat}
-                      onClick={() => setActiveCategory(cat)}
-                      className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wider rounded transition-colors whitespace-nowrap cursor-pointer ${
-                        activeCategory === cat
-                          ? 'bg-[#111111] text-white'
-                          : 'text-neutral-600 hover:text-[#111111]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
-                <label htmlFor="collection-select" className="sr-only">
-                  Filter by collection
-                </label>
-                <select
-                  id="collection-select"
-                  value={activeCollection}
-                  onChange={(e) => setActiveCollection(e.target.value)}
-                  className="px-3.5 py-2 rounded-lg bg-white border border-neutral-300 text-xs font-bold uppercase tracking-wider text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
-                >
-                  {collectionNames.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
+              <div className="shop-filters">
+                <select aria-label="Filter by collection" id="collection-select" value={activeCollection} onChange={e => setActiveCollection(e.target.value)}>
+                  {collectionNames.map(col => <option key={col} value={col}>{col}</option>)}
+                </select>
+                <select aria-label="Available size" value={sizeFilter} onChange={e => setSizeFilter(e.target.value as ApparelSize | '')}>
+                  <option value="">All sizes</option>
+                  {APPAREL_SIZES.map(size => <option key={size} value={size}>Size {size}</option>)}
+                </select>
+                <select aria-label="Sort styles" value={sortOrder} onChange={e => setSortOrder(e.target.value)}>
+                  <option value="featured">Featured</option>
+                  <option value="low">Price ↑</option>
+                  <option value="high">Price ↓</option>
                 </select>
               </div>
             </div>
+            {(searchQuery.trim() || sizeFilter || activeCategory !== 'All' || activeCollection !== 'All Drops' || sortOrder !== 'featured') && (
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                {searchQuery.trim() && <span className="break-all">Results for “{searchQuery.trim()}”</span>}
+                {sizeFilter && <span>In stock in {sizeFilter}</span>}
+                <button type="button" className="font-bold underline underline-offset-4 cursor-pointer" onClick={() => browse()}>Clear filters</button>
+              </div>
+            )}
 
             {storeStatus === 'loading' ? (
               <p role="status" className="py-12 text-center">Loading the collection…</p>
@@ -472,31 +479,31 @@ function StorefrontApp() {
             ) : filteredProducts.length === 0 ? (
               <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-12 text-center space-y-3">
                 <p className="font-display text-2xl uppercase text-[#111111]">
-                  No Garments Matched
+                  No matching styles
                 </p>
                 <p className="text-sm text-neutral-600">
-                  Try clearing your search or switching back to All Drops.
+                  Try another size, collection or search term.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setActiveCategory('All');
-                    setActiveCollection('All Drops');
-                  }}
+                  onClick={() => browse()}
                   className="px-5 py-2 rounded bg-[#111111] text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
                 >
                   Reset Filters
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-10">
+              <div className="shop-grid">
                 {filteredProducts.map((product) => (
                   <ProductCard
-                    key={product.id}
+                    key={product.id + sizeFilter}
+                    preferredSize={sizeFilter}
                     product={product}
                     isWishlisted={wishlist.some((w) => w.productId === product.id)}
-                    onSelectProduct={setSelectedProduct}
+                    onSelectProduct={(item, size) => {
+                      setDetailSize(size);
+                      setSelectedProduct(item);
+                    }}
                     onAddToCart={handleAddToCart}
                     onToggleWishlist={handleToggleWishlist}
                     onWishlistOutOfStock={handleWishlistOutOfStock}
@@ -533,7 +540,7 @@ function StorefrontApp() {
             </p>
             <p className="text-xs text-neutral-400">
               <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
-              {settings.supportWhatsapp && <span> · WhatsApp +{settings.supportWhatsapp}</span>}
+              {settings.supportWhatsapp && <span> · <a href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp}</a></span>}
             </p>
           </div>
 
@@ -542,10 +549,10 @@ function StorefrontApp() {
               <p className="font-bold uppercase tracking-wider text-white">Explore</p>
               <button
                 type="button"
-                onClick={() => scrollToSection('shop')}
+                onClick={() => browse()}
                 className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
               >
-                Shop All Drop
+                Shop all styles
               </button>
               <button
                 type="button"
@@ -594,7 +601,7 @@ function StorefrontApp() {
 
           <div className="md:col-span-3 md:text-right space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-white">
-              Store Operations
+              Saucy Culture
             </p>
             <button
               type="button"
@@ -613,6 +620,7 @@ function StorefrontApp() {
       {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
       <ProductDetailModal
         product={selectedProduct}
+        preferredSize={detailSize}
         upiAvailable={storeStatus === 'ready' && isUpiAvailable(settings.upiId)}
         freeShippingThresholdINR={settings.freeShippingThresholdINR}
         isWishlisted={Boolean(
