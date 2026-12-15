@@ -34,6 +34,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const currentSizeStock = getSizeStock(product, selectedSize);
   const isOutOfStock = totalStock <= 0 || currentSizeStock <= 0;
 
+  const href = '/products/' + encodeURIComponent(product.slug);
+  const viewProduct = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onSelectProduct(product, selectedSize);
+  };
+
   const handleQuickAdd = () => {
     if (isOutOfStock) {
       onWishlistOutOfStock(product, selectedSize);
@@ -65,9 +72,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             isWhiteCollage ? 'bg-white' : 'bg-[#f7f7f7]'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => onSelectProduct(product, selectedSize)}
+          <a href={href} onClick={viewProduct}
             aria-label={`View details for ${product.name}`}
             className="w-full h-full block text-left cursor-pointer"
           >
@@ -85,7 +90,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               }`}
             />
             {alternate && <img className="sc-alt" alt="" src={alternate} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}
-          </button>
+          </a>
 
           {/* Top-right Wishlist Heart Toggle */}
           <button
@@ -124,15 +129,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectProduct(product, selectedSize)}
+          <a href={href} onClick={viewProduct}
             className="block w-full text-center sm:text-left cursor-pointer"
           >
             <h3 className="text-[15px] font-bold text-[#111111] group-hover:text-[#e0531f] transition-colors leading-snug line-clamp-2">
               {product.name}
             </h3>
-          </button>
+          </a>
 
           <div className="flex items-baseline justify-center sm:justify-start gap-2 tabular-nums">
             <span className="text-sm font-semibold text-[#111111]">
