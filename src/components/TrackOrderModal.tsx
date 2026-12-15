@@ -35,14 +35,15 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState<OrderTracking | null>(null);
 
+  const queryId = React.useRef(0);
   React.useEffect(() => {
-    if (initialOrderNumber) {
-      setOrderNumber(initialOrderNumber);
-    }
-    if (initialTrackingToken) {
-      setTrackingToken(initialTrackingToken);
-    }
-  }, [initialOrderNumber, initialTrackingToken]);
+    queryId.current += 1;
+    setOrderNumber(initialOrderNumber);
+    setTrackingToken(initialTrackingToken);
+    setErrorMsg('');
+    setResult(null);
+    setLoading(false);
+  }, [open, initialOrderNumber, initialTrackingToken]);
 
   if (!open) return null;
 
@@ -63,18 +64,21 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
       return;
     }
 
+    const request = ++queryId.current;
     setLoading(true);
     try {
       const tracking = await lookupOrderTracking(cleanOrder, trackingToken.trim().toUpperCase());
+      if (request !== queryId.current) return;
       if (!tracking) {
         setErrorMsg('Order ID or tracking key is invalid.');
       } else {
         setResult(tracking);
       }
     } catch (err) {
+      if (request !== queryId.current) return;
       setErrorMsg(err instanceof Error ? err.message : 'Unable to track order right now.');
     } finally {
-      setLoading(false);
+      if (request === queryId.current) setLoading(false);
     }
   };
 
