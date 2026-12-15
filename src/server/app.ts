@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
-import { buildRestockPitch } from '../utils/commerce.js';
+import { buildRestockPitch, merchantPolicies } from '../utils/commerce.js';
 import { extractRequestIp, isOwnerEmail, verifyBearerToken } from './auth.js';
 import { dispatchWebPushBatch, getWebPushStatus } from './push.js';
 import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit.js';
@@ -163,6 +163,7 @@ export function createApiApp() {
         description, image: [image.href], url, category: product.category,
         brand: { '@type': 'Brand', name: 'Saucy Culture' },
         offers: { '@type': 'Offer', url, price: product.priceINR, priceCurrency:'INR',
+          ...merchantPolicies(product.priceINR, settings),
           seller: { '@type': 'OnlineStore', '@id': origin + '/#store', name: 'Saucy Culture', url: origin + '/' },
           availability: 'https://schema.org/' + (available ? 'InStock' : 'OutOfStock') },
       }];
