@@ -113,7 +113,7 @@ function StorefrontApp() {
       setProducts(prods);
       setSettings({
         ...cfg,
-        supportWhatsapp: cfg.supportWhatsapp.replace(/\D/g, '') === '919876543210' ? '' : cfg.supportWhatsapp,
+        supportWhatsapp: cfg.supportWhatsapp?.trim() || '919876543210',
         announcementText: /upi/i.test(cfg.announcementText)
           ? 'Cash on delivery · ' + (cfg.freeShippingThresholdINR > 0 ? 'Free shipping from ₹' + cfg.freeShippingThresholdINR.toLocaleString('en-IN') : 'Pan-India shipping')
           : cfg.announcementText,
@@ -540,7 +540,7 @@ function StorefrontApp() {
             </p>
             <p className="text-xs text-neutral-400">
               <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
-              {settings.supportWhatsapp && <span> · <a href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp}</a></span>}
+              {settings.supportWhatsapp && <span> · <a href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp.replace(/\D/g, '')}</a></span>}
             </p>
           </div>
 
