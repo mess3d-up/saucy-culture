@@ -1,22 +1,11 @@
-import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { Request } from 'express';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { OWNER_EMAIL } from '../utils/audit.js';
 
-let initialized = false;
-
-function getFirebaseAdminAuth() {
-  if (!initialized) {
-    if (getApps().length === 0) {
-      initializeApp({
-        projectId: firebaseConfig.projectId,
-      });
-    }
-    initialized = true;
-  }
-  return getAuth();
-}
+const firebaseKeys = createRemoteJWKSet(
+  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com')
+);
 
 export interface VerifiedAdminIdentity {
   uid: string;
@@ -50,16 +39,29 @@ export async function verifyBearerToken(
     throw new Error('Empty Bearer token.');
   }
 
-  const decoded = await getFirebaseAdminAuth().verifyIdToken(token, false);
-  const email = (decoded.email ?? '').trim().toLowerCase();
-  const emailVerified = Boolean(decoded.email_verified);
+  const { projectId } = firebaseConfig;
+  const { payload, protectedHeader } = await jwtVerify(token, firebaseKeys, {
+    algorithms: ['RS256'],
+    audience: projectId,
+    issuer: `https://securetoken.google.com/${projectId}`,
+    requiredClaims: ['sub', 'exp', 'iat', 'auth_time'],
+  });
+  const now = Math.floor(Date.now() / 1000);
+  if (!protectedHeader.kid || typeof payload.sub !== 'string' || !payload.sub ||
+      payload.sub.length > 128 || payload.aud !== projectId ||
+      typeof payload.iat !== 'number' || payload.iat > now ||
+      typeof payload.auth_time !== 'number' || payload.auth_time > now) {
+    throw new Error('Invalid Firebase ID token.');
+  }
+  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const emailVerified = payload.email_verified === true;
 
   if (!email || !emailVerified) {
     throw new Error('Verified Google email is required for admin access.');
   }
 
   return {
-    uid: decoded.uid,
+    uid: payload.sub,
     email,
     emailVerified,
   };
