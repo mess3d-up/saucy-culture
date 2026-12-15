@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "npm test && vite build",
     "test": "tsx --test src/utils/*.test.ts",
     "start": "node --import tsx server.ts",
     "preview": "vite preview",
