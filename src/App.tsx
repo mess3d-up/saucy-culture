@@ -1,3 +1,4 @@
+import { analyticsAvailable, savedConsent, setMeasurement, trackPage, trackBag, trackLayout } from './lib/storeAnalytics';
 import { ArrowLeft, ArrowRight, GalleryHorizontalEnd, Grid2X2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
@@ -130,6 +131,26 @@ function StorefrontApp() {
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
   const [trackTokenPrefill, setTrackTokenPrefill] = useState('');
   const [policyTopic, setPolicyTopic] = useState<PolicyTopic>(null);
+  const [consent, setConsent] = useState(savedConsent);
+  const [showChoice, setShowChoice] = useState(!consent);
+  const chooseCookies = (choice: 'allow' | 'decline') => {
+    setMeasurement(choice);
+    setConsent(choice);
+    setShowChoice(false);
+  };
+  useEffect(() => {
+    if (viewMode !== 'store' || storeStatus !== 'ready' || settings.maintenanceMode) return;
+    setMeasurement(consent);
+    if (consent === 'allow') trackPage(selectedProduct);
+  }, [consent, viewMode, storeStatus, settings.maintenanceMode, productPath, selectedProduct]);
+  const bagWasOpen = useRef(false);
+  useEffect(() => {
+    if (cartOpen && !bagWasOpen.current && cartItems.length) trackBag('view_cart', cartItems);
+    bagWasOpen.current = cartOpen;
+  }, [cartOpen, cartItems]);
+  const showAnalytics = analyticsAvailable && showChoice && storeStatus === 'ready' && !cartOpen && !wishlistOpen &&
+    !selectedProduct && !policyTopic && !trackModalOpen && !leadModalOpen;
+
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -327,6 +348,7 @@ function StorefrontApp() {
       setBagNotice(item ? `Your bag already has the maximum of ${limit} in size ${size}.` : 'Up to 30 different items fit in one order.');
       return false;
     }
+    trackBag('add_to_cart', [{ productId: live.id, name: live.name, size, priceINR: live.priceINR, qty: 1 }]);
     setCartItems((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.size === size);
       if (idx >= 0) {
@@ -352,6 +374,10 @@ function StorefrontApp() {
   const handleUpdateCartQty = (productId: string, size: ApparelSize, delta: number) => {
     const live = activeProducts.find((p) => p.id === productId);
     const limit = live ? Math.min(10, getSizeStock(live, size)) : 0;
+    const row = cartItems.find(item => item.productId === productId && item.size === size);
+    if (row && (delta < 0 || row.qty < limit)) {
+      trackBag(delta > 0 ? 'add_to_cart' : 'remove_from_cart', [{...row, qty: 1, priceINR: live?.priceINR ?? row.priceINR}]);
+    }
     setCartItems((prev) =>
       prev
         .map((item) =>
@@ -364,6 +390,8 @@ function StorefrontApp() {
   };
 
   const handleRemoveCartItem = (productId: string, size: ApparelSize) => {
+    const row = cartItems.find(item => item.productId === productId && item.size === size);
+    if (row) trackBag('remove_from_cart', [row]);
     setCartItems((prev) =>
       prev.filter((item) => !(item.productId === productId && item.size === size))
     );
@@ -534,8 +562,8 @@ function StorefrontApp() {
                   {storeStatus === 'ready' && filteredProducts.length + (filteredProducts.length === 1 ? ' style' : ' styles')}
                 </span>
                 {filteredProducts.length > 1 && <div className="sc-layout" role="group" aria-label="Product layout">
-                  <button type="button" aria-pressed={!swipeView} onClick={() => setSwipeView(false)}><Grid2X2 size={15} aria-hidden />Grid</button>
-                  <button type="button" aria-pressed={swipeView} onClick={() => setSwipeView(true)}><GalleryHorizontalEnd size={16} aria-hidden />Swipe</button>
+                  <button type="button" aria-pressed={!swipeView} onClick={() => { if (swipeView) trackLayout(false); setSwipeView(false); }}><Grid2X2 size={15} aria-hidden />Grid</button>
+                  <button type="button" aria-pressed={swipeView} onClick={() => { if (!swipeView) trackLayout(true); setSwipeView(true); }}><GalleryHorizontalEnd size={16} aria-hidden />Swipe</button>
                 </div>}
               </div>
             </div>
@@ -748,6 +776,7 @@ function StorefrontApp() {
               >
                 Privacy &amp; Terms
               </button>
+              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer" onClick={() => setShowChoice(true)}>Cookie settings</button>}
             </div>
           </div>
 
@@ -768,6 +797,17 @@ function StorefrontApp() {
           </div>
         </div>
       </footer>
+      {showAnalytics && (
+        <aside aria-label="Analytics preferences" className="fixed z-40 bottom-3 left-3 right-3 sm:right-auto sm:max-w-sm bg-white border border-neutral-300 shadow-xl rounded-md p-4 text-sm">
+          <h2 className="font-bold mb-1">Analytics cookies</h2>
+          <p className="text-xs leading-relaxed text-neutral-700">Allow Google Analytics to measure visits, product views, bag activity and orders? Your choice won’t affect checkout. Change it in Cookie settings below.</p>
+          <div className="flex gap-2 mt-3">
+            <button type="button" className="flex-1 min-h-10 bg-neutral-100 cursor-pointer rounded font-bold" onClick={() => chooseCookies('decline')}>Decline</button>
+            <button type="button" className="flex-1 min-h-10 bg-neutral-900 text-white cursor-pointer rounded font-bold" onClick={() => chooseCookies('allow')}>Allow analytics</button>
+          </div>
+        </aside>
+      )}
+
 
       {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
       <ProductDetailModal
@@ -801,7 +841,7 @@ function StorefrontApp() {
       />
 
       <LeadNotificationSystem
-        paused={cartOpen || wishlistOpen || Boolean(selectedProduct || policyTopic) || trackModalOpen || storeStatus !== 'ready'}
+        paused={showAnalytics || cartOpen || wishlistOpen || Boolean(selectedProduct || policyTopic) || trackModalOpen || storeStatus !== 'ready'}
         cartItems={cartItems}
         catalog={activeProducts}
         wishlist={wishlist}
