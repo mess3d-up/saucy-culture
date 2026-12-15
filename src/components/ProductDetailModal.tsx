@@ -6,9 +6,10 @@ import { formatINR, getSizeStock } from '../utils/commerce';
 interface ProductDetailModalProps {
   product: Product | null;
   freeShippingThresholdINR: number;
+  upiAvailable: boolean;
   isWishlisted: boolean;
   onClose: () => void;
-  onAddToCart: (product: Product, size: ApparelSize) => void;
+  onAddToCart: (product: Product, size: ApparelSize) => boolean;
   onToggleWishlist: (product: Product, size: ApparelSize) => void;
   onWishlistOutOfStock: (product: Product, size: ApparelSize) => void;
   onJumpToSizeChart: () => void;
@@ -17,6 +18,7 @@ interface ProductDetailModalProps {
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
   freeShippingThresholdINR,
+  upiAvailable,
   isWishlisted,
   onClose,
   onAddToCart,
@@ -49,7 +51,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       onWishlistOutOfStock(product, selectedSize);
       return;
     }
-    onAddToCart(product, selectedSize);
+    if (!onAddToCart(product, selectedSize)) return;
     setAdded(true);
     window.setTimeout(() => setAdded(false), 1200);
   };
@@ -234,11 +236,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <div className="flex flex-col gap-1.5 text-[11px] text-neutral-600">
                 <span className="inline-flex items-center gap-2">
                   <Truck className="w-3.5 h-3.5 text-[#e0531f]" />
-                  Free pan-India delivery above {formatINR(freeShippingThresholdINR)}
+                  Free pan-India delivery from {formatINR(freeShippingThresholdINR)}
                 </span>
                 <span className="inline-flex items-center gap-2">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#e0531f]" />
-                  Cash on Delivery &amp; 0%-fee Direct UPI accepted
+                  {upiAvailable ? 'Cash on Delivery and Direct UPI accepted' : 'Cash on Delivery available'}
                 </span>
               </div>
             </div>

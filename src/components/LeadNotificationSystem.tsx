@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { BellRing, Flame, ShoppingBag, Sparkles, X } from 'lucide-react';
 import { MASCOT_GORILLA_IMG } from '../data/catalog';
 import { saveCartLead } from '../lib/api';
-import { subscribeBrowserBackgroundPush } from '../lib/pushClient';
+import { subscribeBrowserBackgroundPush, usePushAvailable } from '../lib/pushClient';
 import type { CartItem, Product, StoreSettings, WishlistItem } from '../types/store';
 import {
   buildAbandonedCartPitch,
@@ -20,6 +20,7 @@ interface LeadNotificationSystemProps {
   catalog: Product[];
   wishlist: WishlistItem[];
   settings: StoreSettings;
+  paused: boolean;
   externalOpen: boolean;
   onCloseExternal: () => void;
   onApplyVipCode: (code: string) => void;
@@ -32,6 +33,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
   catalog,
   wishlist,
   settings,
+  paused,
   externalOpen,
   onCloseExternal,
   onApplyVipCode,
@@ -53,7 +55,8 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
   const hiddenAtRef = useRef<number | null>(null);
   const leaveNotificationTimerRef = useRef<number | null>(null);
 
-  const isVisibleModal = modalOpen || externalOpen;
+  const isVisibleModal = !paused && (modalOpen || externalOpen);
+  const pushAvailable = usePushAvailable(isVisibleModal);
 
   // Track cart activity timestamp so returning visitors with an abandoned bag see recovery offer
   useEffect(() => {
@@ -72,7 +75,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
 
   // Returning visitor with abandoned cart saved from > 90s ago
   useEffect(() => {
-    if (cartItems.length === 0) return;
+    if (paused || cartItems.length === 0) return;
     try {
       if (window.sessionStorage.getItem(SESSION_DISMISS_KEY)) return;
       const savedTs = Number(window.localStorage.getItem(CART_TIMESTAMP_KEY) || '0');
@@ -86,10 +89,15 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
     } catch {
       // Storage blocked
     }
-  }, [cartItems.length]);
+  }, [cartItems.length, paused]);
 
   // Desktop exit-intent & tab-leave Web Notification trigger (only when bag has items)
   useEffect(() => {
+    if (paused) {
+      hiddenAtRef.current = null;
+      setModalOpen(false);
+      return;
+    }
     const handleMouseLeave = (e: MouseEvent) => {
       if (e.clientY > 8) return;
       if (cartItems.length === 0) return;
@@ -157,7 +165,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
         window.clearTimeout(leaveNotificationTimerRef.current);
       }
     };
-  }, [cartItems, settings.vipPromoCode, settings.vipDiscountPercent]);
+  }, [paused, cartItems, settings.vipPromoCode, settings.vipDiscountPercent]);
 
   // Live Firestore restock alert detection for wishlisted sold-out items
   useEffect(() => {
@@ -191,6 +199,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
 
   const closeModal = () => {
     setModalOpen(false);
+    setLeadSuccess(false);
     setErrorMsg('');
     onCloseExternal();
   };
@@ -223,9 +232,9 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
     const totalINR = cartItems.reduce((sum, i) => sum + i.priceINR * i.qty, 0);
     setSubmitting(true);
     try {
-      let pushGranted = enablePush;
+      let pushGranted = pushAvailable && enablePush;
       if (
-        enablePush &&
+        pushGranted &&
         typeof window !== 'undefined' &&
         'Notification' in window &&
         Notification.permission === 'default'
@@ -259,17 +268,6 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
       onApplyVipCode(settings.vipPromoCode);
       setLeadSuccess(true);
 
-      if (
-        pushGranted &&
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        Notification.permission === 'granted'
-      ) {
-        new Notification(`${settings.vipDiscountPercent}% OFF UNLOCKED — ${settings.vipPromoCode}`, {
-          body: `Your bag is locked in with ${settings.vipPromoCode}. Tap back to finish checkout before sizes sell out!`,
-          icon: MASCOT_GORILLA_IMG,
-        });
-      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save alert right now.');
     } finally {
@@ -288,7 +286,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
   return (
     <>
       {/* Live Restock Toast when a wishlisted sold-out product/size returns to stock */}
-      {restockToast && (
+      {!paused && restockToast && (
         <div
           role="status"
           className="fixed bottom-4 right-4 z-50 max-w-sm bg-[#111111] text-white border border-neutral-800 rounded-xl shadow-2xl p-4 space-y-2.5"
@@ -337,7 +335,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Don't leave your drop behind — 10% off offer"
+          aria-label="Cart discount and alerts"
         >
           <div className="bg-white border border-neutral-200 rounded-xl max-w-md w-full overflow-hidden shadow-2xl text-neutral-900">
             <div className="bg-[#111111] text-white px-5 py-4 flex items-center justify-between">
@@ -367,7 +365,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
                     </h3>
                     <p className="text-xs text-neutral-600 leading-relaxed">
                       Instant <strong>{settings.vipDiscountPercent}% OFF</strong> is now applied to
-                      your bag, plus you&apos;ll get instant alerts on restocks &amp; drops.
+                      your bag.
                     </p>
                   </div>
                   <button
@@ -432,7 +430,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
                       />
                     </div>
 
-                    <label className="inline-flex items-center gap-2 text-xs text-neutral-700 cursor-pointer">
+                    {pushAvailable && (<label className="inline-flex items-center gap-2 text-xs text-neutral-700 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={enablePush}
@@ -440,7 +438,7 @@ export const LeadNotificationSystem: React.FC<LeadNotificationSystemProps> = ({
                         className="accent-[#e0531f]"
                       />
                       Send me instant browser push alerts if I leave or stock drops
-                    </label>
+                    </label>)}
 
                     {errorMsg && <p className="text-xs text-red-600 font-medium">{errorMsg}</p>}
 

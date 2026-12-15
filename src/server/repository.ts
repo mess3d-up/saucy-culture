@@ -2,12 +2,12 @@ import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_STORE_SETTINGS, INITIAL_PRODUCTS } from '../data/catalog';
+import { DEFAULT_STORE_SETTINGS, INITIAL_PRODUCTS } from '../data/catalog.js';
 import {
   assertProductionDatabaseConfigured,
   getDb,
   hasDatabaseUrl,
-} from '../db/index';
+} from '../db/index.js';
 import {
   adminAuditLogsTable,
   adminsTable,
@@ -19,7 +19,7 @@ import {
   pushSubscriptionsTable,
   restockAlertsTable,
   storeSettingsTable,
-} from '../db/schema';
+} from '../db/schema.js';
 import {
   APPAREL_SIZES,
   type AdminAccess,
@@ -40,22 +40,23 @@ import {
   type RestockAlert,
   type StockBySize,
   type StoreSettings,
-} from '../types/store';
+} from '../types/store.js';
 import {
   canManageAuditLogs,
   createChainedAuditEntry,
   OWNER_EMAIL,
   verifyAuditChain,
-} from '../utils/audit';
+} from '../utils/audit.js';
 import {
   calculateAuthoritativeTotals,
+  isUpiAvailable,
   normalizeTrackingToken,
   slugifyProductName,
   validateCheckoutInput,
   validateLeadContact,
   validatePushEndpointUrl,
-} from '../utils/commerce';
-import type { StoredPushSub } from './push';
+} from '../utils/commerce.js';
+import type { StoredPushSub } from './push.js';
 
 interface LocalOrderTrackingRecord extends OrderTracking {
   trackingToken: string;
@@ -394,7 +395,12 @@ async function ensurePgReady(): Promise<void> {
     pgInitialized = true;
   })();
 
-  await pgInitPromise;
+  try {
+    await pgInitPromise;
+  } finally {
+    // A transient database failure must not poison subsequent requests.
+    pgInitPromise = null;
+  }
 }
 
 function mapPgProduct(row: typeof productsTable.$inferSelect): Product {
@@ -820,6 +826,7 @@ export async function placeCustomerOrder(params: {
   promoCode?: string;
   paymentMethod: PaymentMethod;
   upiRef?: string;
+  totalINR?: number;
 }): Promise<{ orderId: string; orderNumber: string; trackingToken: string; totalINR: number }> {
   assertProductionDatabaseConfigured();
 
@@ -852,6 +859,15 @@ export async function placeCustomerOrder(params: {
   ).sort();
   if (uniqueProductIds.length === 0) {
     throw new Error('Invalid item in bag.');
+  }
+
+  function verifyQuote(settings: StoreSettings, currentTotal: number) {
+    if (params.paymentMethod === 'UPI_DIRECT' && !isUpiAvailable(settings.upiId)) {
+      throw new Error('Direct UPI is unavailable. Please choose Cash on Delivery.');
+    }
+    if (params.totalINR !== undefined && params.totalINR !== currentTotal) {
+      throw new Error('The total has changed. Please review your bag before placing the order.');
+    }
   }
 
   const orderNumber = generateServerOrderNumber();
@@ -902,6 +918,8 @@ export async function placeCustomerOrder(params: {
         settings,
         String(params.promoCode ?? '')
       );
+
+      verifyQuote(settings, authoritative.totalINR);
 
       // Atomically deduct reserved stock from locked product rows
       const updatedStocks = new Map<string, StockBySize>();
@@ -992,6 +1010,7 @@ export async function placeCustomerOrder(params: {
     String(params.promoCode ?? '')
   );
 
+  verifyQuote(store.settings, authoritative.totalINR);
   for (const item of authoritative.items) {
     const prod = store.products.find((p) => p.id === item.productId);
     if (!prod) {
@@ -1148,43 +1167,36 @@ export async function joinOurCircle(params: {
     throw new Error('Enter a valid 10-digit Indian WhatsApp number.');
   }
   const memberId = `wa_${cleanPhone}`;
+  const vipCode = (await getStoreSettings()).vipPromoCode.trim().toUpperCase();
 
   if (hasDatabaseUrl()) {
     await ensurePgReady();
     const db = getDb()!;
-    const existing = await db
-      .select()
-      .from(circleMembersTable)
-      .where(eq(circleMembersTable.id, memberId))
-      .limit(1);
-    if (existing.length > 0) {
-      return { alreadyJoined: true, vipCode: existing[0].vipCode };
-    }
-    await db.insert(circleMembersTable).values({
+    const inserted = await db.insert(circleMembersTable).values({
       id: memberId,
       nickname: params.nickname.trim().slice(0, 50),
       whatsappPhone: cleanPhone,
       preferredSize: params.preferredSize,
-      vipCode: params.vipCode.trim().toUpperCase(),
-    });
-    return { alreadyJoined: false, vipCode: params.vipCode };
+      vipCode,
+    }).onConflictDoNothing().returning({ id: circleMembersTable.id });
+    return { alreadyJoined: inserted.length === 0, vipCode };
   }
 
   const store = readLocalStore();
   const existing = store.circleMembers.find((m) => m.id === memberId);
   if (existing) {
-    return { alreadyJoined: true, vipCode: existing.vipCode };
+    return { alreadyJoined: true, vipCode };
   }
   store.circleMembers.unshift({
     id: memberId,
     nickname: params.nickname.trim().slice(0, 50),
     whatsappPhone: cleanPhone,
     preferredSize: params.preferredSize,
-    vipCode: params.vipCode.trim().toUpperCase(),
+    vipCode,
     joinedAt: new Date().toISOString(),
   });
   writeLocalStore(store);
-  return { alreadyJoined: false, vipCode: params.vipCode };
+  return { alreadyJoined: false, vipCode };
 }
 
 export async function saveCartLead(params: {

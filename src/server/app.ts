@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index';
-import { buildRestockPitch } from '../utils/commerce';
-import { extractRequestIp, isOwnerEmail, verifyBearerToken } from './auth';
-import { dispatchWebPushBatch, getWebPushStatus } from './push';
-import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit';
+import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
+import { buildRestockPitch } from '../utils/commerce.js';
+import { extractRequestIp, isOwnerEmail, verifyBearerToken } from './auth.js';
+import { dispatchWebPushBatch, getWebPushStatus } from './push.js';
+import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit.js';
 import {
   addAdminEmail,
   deleteExpiredPushEndpoints,
@@ -34,7 +34,7 @@ import {
   updateStoreSettingsAdmin,
   verifyDatabaseConnectionAndSchema,
   type ActorContext,
-} from './repository';
+} from './repository.js';
 
 interface AdminRequest extends Request {
   adminActor?: ActorContext;
@@ -144,7 +144,7 @@ export function createApiApp() {
       }
       res.json({ tracking });
     } catch {
-      res.status(404).json({ error: 'Order ID or tracking key is invalid.' });
+      res.status(503).json({ error: 'Tracking is temporarily unavailable. Please try again.' });
     }
   });
 
@@ -466,6 +466,20 @@ export function createApiApp() {
     } catch (err) {
       res.status(403).json({ error: err instanceof Error ? err.message : 'Forbidden.' });
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Unknown API route.' });
+  });
+
+  app.use((err: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err.status === 400 || err.status === 413) {
+      res.status(err.status).json({ error: 'Invalid request. Please check your details.' });
+      return;
+    }
+    console.error('API request failed', err.message);
+    res.status(503).json({ error: 'The store is temporarily unavailable. Please try again.' });
   });
 
   return app;

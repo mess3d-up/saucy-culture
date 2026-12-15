@@ -7,7 +7,7 @@ interface ProductCardProps {
   product: Product;
   isWishlisted: boolean;
   onSelectProduct: (product: Product) => void;
-  onAddToCart: (product: Product, size: ApparelSize) => void;
+  onAddToCart: (product: Product, size: ApparelSize) => boolean;
   onToggleWishlist: (product: Product, size: ApparelSize) => void;
   onWishlistOutOfStock: (product: Product, size: ApparelSize) => void;
 }
@@ -34,7 +34,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       onWishlistOutOfStock(product, selectedSize);
       return;
     }
-    onAddToCart(product, selectedSize);
+    if (!onAddToCart(product, selectedSize)) return;
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 1100);
   };

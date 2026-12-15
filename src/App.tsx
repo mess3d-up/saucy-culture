@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CourtAndCircleSection } from './components/CourtAndCircleSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -11,11 +10,12 @@ import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { TrackOrderModal } from './components/TrackOrderModal';
 import { WishlistRestockModal } from './components/WishlistRestockModal';
-import { DEFAULT_STORE_SETTINGS, INITIAL_PRODUCTS, MASCOT_GORILLA_IMG } from './data/catalog';
+import { DEFAULT_STORE_SETTINGS, MASCOT_GORILLA_IMG } from './data/catalog';
 import { fetchProducts, fetchStoreSettings } from './lib/api';
 import { ensureServiceWorkerRegistered } from './lib/pushClient';
 import {
   APPAREL_CATEGORIES,
+  APPAREL_SIZES,
   type ApparelCategory,
   type ApparelSize,
   type CartItem,
@@ -23,28 +23,25 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { getSizeStock } from './utils/commerce';
+import { getSizeStock, isUpiAvailable } from './utils/commerce';
+
+const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
+  default: module.AdminDashboard,
+})));
 
 const CART_STORAGE_KEY = 'saucy_culture_bag_v1';
 const WISHLIST_STORAGE_KEY = 'saucy_culture_wishlist_v1';
 
-function loadSavedCart(): CartItem[] {
+function readSavedItems(key: string): (CartItem | WishlistItem)[] {
   try {
-    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadSavedWishlist(): WishlistItem[] {
-  try {
-    const raw = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const entries = JSON.parse(window.localStorage.getItem(key) || '[]');
+    if (!Array.isArray(entries)) return [];
+    return entries.filter((item) =>
+      item && typeof item.productId === 'string' && item.productId &&
+      typeof item.name === 'string' && typeof item.image === 'string' &&
+      APPAREL_SIZES.includes(item.size) && Number.isFinite(item.priceINR) &&
+      (key !== CART_STORAGE_KEY || (Number.isSafeInteger(item.qty) && item.qty > 0))
+    );
   } catch {
     return [];
   }
@@ -55,15 +52,18 @@ function StorefrontApp() {
     window.location.pathname.startsWith('/admin') ? 'admin' : 'store'
   );
 
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [storeStatus, setStoreStatus] = useState<'loading' | 'ready' | 'offline'>('loading');
+  const currentRequest = useRef<AbortController | null>(null);
+  const [bagNotice, setBagNotice] = useState('');
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'All' | ApparelCategory>('All');
   const [activeCollection, setActiveCollection] = useState<string>('All Drops');
 
-  const [cartItems, setCartItems] = useState<CartItem[]>(loadSavedCart);
-  const [wishlist, setWishlist] = useState<WishlistItem[]>(loadSavedWishlist);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => readSavedItems(CART_STORAGE_KEY) as CartItem[]);
+  const [wishlist, setWishlist] = useState<WishlistItem[]>(() => readSavedItems(WISHLIST_STORAGE_KEY) as WishlistItem[]);
   const [promoCode, setPromoCode] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
@@ -97,31 +97,56 @@ function StorefrontApp() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const refreshStorefront = async () => {
+  const refreshStorefront = useCallback(async () => {
+    currentRequest.current?.abort();
+    const controller = new AbortController();
+    currentRequest.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
     try {
-      const [prods, cfg] = await Promise.all([fetchProducts(), fetchStoreSettings()]);
+      const [prods, cfg] = await Promise.all([
+        fetchProducts(controller.signal), fetchStoreSettings(controller.signal),
+      ]);
+      if (currentRequest.current !== controller) return;
       setProducts(prods);
-      setSettings(cfg);
+      setSettings({
+        ...cfg,
+        supportWhatsapp: cfg.supportWhatsapp.replace(/\D/g, '') === '919876543210' ? '' : cfg.supportWhatsapp,
+        announcementText: isUpiAvailable(cfg.upiId) ? cfg.announcementText :
+          cfg.announcementText.replace('COD & ZERO-FEE UPI AVAILABLE', 'COD AVAILABLE'),
+      });
+      setSelectedProduct((selected) => prods.find((p) => p.active && p.id === selected?.id) ?? null);
+      setStoreStatus('ready');
     } catch {
-      // Keep existing state if temporary network error
+      if (currentRequest.current === controller) setStoreStatus('offline');
+    } finally {
+      window.clearTimeout(timeout);
+      if (currentRequest.current === controller) currentRequest.current = null;
     }
-  };
+  }, []);
 
   useEffect(() => {
     void refreshStorefront();
     void ensureServiceWorkerRegistered();
-    const interval = window.setInterval(() => {
-      void refreshStorefront();
-    }, 30000);
-    const onFocus = () => {
-      void refreshStorefront();
+    const refreshIfVisible = () => {
+      if (!document.hidden && !currentRequest.current) void refreshStorefront();
     };
-    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(refreshIfVisible, 30000);
+    window.addEventListener('focus', refreshIfVisible);
+    window.addEventListener('online', refreshIfVisible);
     return () => {
+      currentRequest.current?.abort();
+      currentRequest.current = null;
       window.clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', refreshIfVisible);
+      window.removeEventListener('online', refreshIfVisible);
     };
-  }, []);
+  }, [refreshStorefront]);
+
+  useEffect(() => {
+    if (!bagNotice) return;
+    const timer = window.setTimeout(() => setBagNotice(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [bagNotice]);
 
   useEffect(() => {
     try {
@@ -180,11 +205,22 @@ function StorefrontApp() {
   }, [activeProducts, activeCategory, activeCollection, searchQuery]);
 
   const handleAddToCart = (product: Product, size: ApparelSize) => {
+    const live = activeProducts.find((p) => p.id === product.id);
+    const limit = live ? Math.min(10, getSizeStock(live, size)) : 0;
+    const item = cartItems.find((i) => i.productId === product.id && i.size === size);
+    if (storeStatus !== 'ready' || !live || !limit) {
+      setBagNotice('This size is currently unavailable. Refresh inventory and try again.');
+      return false;
+    }
+    if ((item?.qty ?? 0) >= limit || (!item && cartItems.length >= 30)) {
+      setBagNotice(item ? `Your bag already has the maximum of ${limit} in size ${size}.` : 'Up to 30 different items fit in one order.');
+      return false;
+    }
     setCartItems((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.size === size);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { ...next[idx], qty: Math.min(10, next[idx].qty + 1) };
+        next[idx] = { ...next[idx], qty: Math.min(limit, next[idx].qty + 1) };
         return next;
       }
       return [
@@ -199,14 +235,17 @@ function StorefrontApp() {
         },
       ];
     });
+    return true;
   };
 
   const handleUpdateCartQty = (productId: string, size: ApparelSize, delta: number) => {
+    const live = activeProducts.find((p) => p.id === productId);
+    const limit = live ? Math.min(10, getSizeStock(live, size)) : 0;
     setCartItems((prev) =>
       prev
         .map((item) =>
           item.productId === productId && item.size === size
-            ? { ...item, qty: Math.min(10, item.qty + delta) }
+            ? { ...item, qty: delta > 0 ? Math.min(limit, item.qty + delta) : item.qty + delta }
             : item
         )
         .filter((item) => item.qty > 0)
@@ -266,6 +305,7 @@ function StorefrontApp() {
 
   if (viewMode === 'admin') {
     return (
+      <Suspense fallback={<p role="status" className="p-6">Loading admin…</p>}>
       <AdminDashboard
         products={products}
         settings={settings}
@@ -275,6 +315,7 @@ function StorefrontApp() {
           navigateMode('store');
         }}
       />
+      </Suspense>
     );
   }
 
@@ -334,12 +375,12 @@ function StorefrontApp() {
   return (
     <div className="min-h-screen overflow-x-clip bg-white text-[#111111] flex flex-col">
       <Navbar
-        announcementText={settings.announcementText}
+        announcementText={storeStatus === 'loading' ? 'SAUCY CULTURE' : storeStatus === 'offline' ? 'INVENTORY TEMPORARILY UNAVAILABLE' : settings.announcementText}
         searchQuery={searchQuery}
         onSearchChange={(val) => {
           setSearchQuery(val);
           if (val.trim()) {
-            document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
         }}
         cartCount={totalBagCount}
@@ -421,7 +462,14 @@ function StorefrontApp() {
               </div>
             </div>
 
-            {filteredProducts.length === 0 ? (
+            {storeStatus === 'loading' ? (
+              <p role="status" className="py-12 text-center">Loading the collection…</p>
+            ) : storeStatus === 'offline' ? (
+              <div role="alert" className="py-10 text-center space-y-4">
+                <p>We couldn’t check the latest prices and sizes. Your bag is saved.</p>
+                <button type="button" onClick={() => void refreshStorefront()} className="px-5 py-3 bg-black text-white rounded">Retry</button>
+              </div>
+            ) : filteredProducts.length === 0 ? (
               <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-12 text-center space-y-3">
                 <p className="font-display text-2xl uppercase text-[#111111]">
                   No Garments Matched
@@ -484,7 +532,8 @@ function StorefrontApp() {
               fleece, pro-mesh knits, and fearless court graphics.
             </p>
             <p className="text-xs text-neutral-400">
-              Support: {settings.supportEmail} · WhatsApp +{settings.supportWhatsapp}
+              <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
+              {settings.supportWhatsapp && <span> · WhatsApp +{settings.supportWhatsapp}</span>}
             </p>
           </div>
 
@@ -561,8 +610,10 @@ function StorefrontApp() {
         </div>
       </footer>
 
+      {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
       <ProductDetailModal
         product={selectedProduct}
+        upiAvailable={storeStatus === 'ready' && isUpiAvailable(settings.upiId)}
         freeShippingThresholdINR={settings.freeShippingThresholdINR}
         isWishlisted={Boolean(
           selectedProduct && wishlist.some((w) => w.productId === selectedProduct.id)
@@ -589,6 +640,7 @@ function StorefrontApp() {
       />
 
       <LeadNotificationSystem
+        paused={cartOpen || wishlistOpen || Boolean(selectedProduct || policyTopic) || trackModalOpen || storeStatus !== 'ready'}
         cartItems={cartItems}
         catalog={activeProducts}
         wishlist={wishlist}
@@ -601,6 +653,8 @@ function StorefrontApp() {
       />
 
       <CartCheckoutDrawer
+        inventoryReady={storeStatus === 'ready'}
+        onRefresh={() => void refreshStorefront()}
         open={cartOpen}
         items={cartItems}
         catalog={activeProducts}

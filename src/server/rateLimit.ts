@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
-import { getDb, hasDatabaseUrl, isProductionRuntime } from '../db/index';
-import { extractRequestIp } from './auth';
+import { getDb, hasDatabaseUrl, isProductionRuntime } from '../db/index.js';
+import { extractRequestIp } from './auth.js';
 
 export interface RateLimitRule {
   name: string;
@@ -44,7 +44,12 @@ async function ensureRateLimitTable(): Promise<void> {
     rateLimitTableReady = true;
   })();
 
-  await rateLimitTablePromise;
+  try {
+    await rateLimitTablePromise;
+  } finally {
+    // A transient database failure must not poison subsequent requests.
+    rateLimitTablePromise = null;
+  }
 }
 
 export function normalizeClientIp(req: Request): string {

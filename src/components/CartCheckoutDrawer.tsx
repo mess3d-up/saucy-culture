@@ -19,12 +19,16 @@ import {
   buildUpiPaymentUri,
   calculateAuthoritativeTotals,
   formatINR,
+  getSizeStock,
+  isUpiAvailable,
   generateOrderNumber,
   validateCheckoutInput,
 } from '../utils/commerce';
 
 interface CartCheckoutDrawerProps {
   open: boolean;
+  inventoryReady: boolean;
+  onRefresh: () => void;
   items: CartItem[];
   catalog: Product[];
   settings: StoreSettings;
@@ -41,6 +45,8 @@ interface CartCheckoutDrawerProps {
 
 export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   open,
+  inventoryReady,
+  onRefresh,
   items,
   catalog,
   settings,
@@ -75,30 +81,37 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     paymentMethod: PaymentMethod;
   } | null>(null);
 
-  const totals = useMemo(() => {
-    if (items.length === 0) return null;
+  const { totals, bagError } = useMemo(() => {
+    if (!items.length) return { totals: null, bagError: '' };
+    if (!inventoryReady) return { totals: null, bagError: 'Waiting for current prices and stock. Your bag is saved.' };
     try {
-      return calculateAuthoritativeTotals(items, catalog, settings, promoCode);
-    } catch {
-      return null;
+      return { totals: calculateAuthoritativeTotals(items, catalog, settings, promoCode), bagError: '' };
+    } catch (err) {
+      return { totals: null, bagError: err instanceof Error ? err.message : 'Check your bag quantities.' };
     }
-  }, [items, catalog, settings, promoCode]);
+  }, [items, catalog, settings, promoCode, inventoryReady]);
+  const upiAvailable = inventoryReady && isUpiAvailable(settings.upiId);
+  React.useEffect(() => {
+    if (!upiAvailable) setPaymentMethod('COD');
+    if (bagError && step === 'checkout' && !submitting) setStep('bag');
+  }, [upiAvailable, bagError, step, submitting]);
 
   const upiUri = useMemo(() => {
-    if (!totals) return '';
+    if (!totals || !upiAvailable) return '';
     return buildUpiPaymentUri({
       upiId: settings.upiId,
       merchantName: settings.upiMerchantName,
       amountINR: totals.totalINR,
       orderRef: pendingOrderRef,
     });
-  }, [totals, settings.upiId, settings.upiMerchantName, pendingOrderRef]);
+  }, [totals, upiAvailable, settings.upiId, settings.upiMerchantName, pendingOrderRef]);
 
   if (!open) return null;
 
   const handleClose = () => {
+    if (submitting) return;
+    setStep('bag');
     if (step === 'confirmed') {
-      setStep('bag');
       setConfirmedReceipt(null);
     }
     setErrorMsg('');
@@ -127,6 +140,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || !totals || (paymentMethod === 'UPI_DIRECT' && !upiAvailable)) return;
     setErrorMsg('');
 
     const validationError = validateCheckoutInput({
@@ -176,6 +190,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         totalINR: result.totalINR,
         paymentMethod,
       });
+      setCustomerName('');
+      setCustomerPhone('');
+      setShippingAddr('');
+      setCity('');
+      setPincode('');
+      setPaymentMethod('COD');
+      onPromoCodeChange('');
       onClearCart();
       onOrderPlaced?.();
       setPendingOrderRef(generateOrderNumber());
@@ -183,6 +204,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       setStep('confirmed');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Order failed. Please try again.');
+      onRefresh();
     } finally {
       setSubmitting(false);
     }
@@ -215,6 +237,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           <button
             type="button"
             onClick={handleClose}
+            disabled={submitting}
             aria-label="Close shopping bag"
             className="p-1.5 rounded hover:bg-neutral-200 text-neutral-700 cursor-pointer"
           >
@@ -223,7 +246,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div key={step} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
           {step === 'confirmed' && confirmedReceipt ? (
             <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-6 space-y-5">
               <div className="flex items-center gap-3 text-emerald-700">
@@ -322,7 +345,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             </div>
           ) : step === 'bag' ? (
             <>
-              {/* Free Shipping Progress */}
+              {bagError ? (
+                <div role="alert" className="rounded-lg bg-orange-50 p-4 text-sm text-orange-900">
+                  <p>{bagError}</p>
+                  {inventoryReady ? <p>Adjust the quantity or remove the item to continue.</p> : (
+                    <button type="button" className="mt-2 font-bold underline" onClick={onRefresh}>Retry</button>
+                  )}
+                </div>
+              ) : (
               <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 text-xs">
                 <div className="flex items-center gap-2 text-[#111111] font-semibold">
                   <Truck className="w-4 h-4 text-[#e0531f]" />
@@ -336,9 +366,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 </div>
               </div>
 
+              )}
               {/* Cart Items */}
               <ul className="space-y-3">
-                {items.map((item) => (
+                {items.map((saved) => {
+                  const live = catalog.find((product) => product.id === saved.productId);
+                  const limit = live ? Math.min(10, getSizeStock(live, saved.size)) : 0;
+                  const item = live ? { ...saved, name: live.name, image: live.image, priceINR: live.priceINR } : saved;
+                  return (
                   <li
                     key={`${item.productId}-${item.size}`}
                     className="bg-white border border-neutral-200 rounded-lg p-3.5 flex gap-3.5 items-center"
@@ -369,6 +404,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                           <button
                             type="button"
                             aria-label={`Increase quantity of ${item.name} ${item.size}`}
+                            disabled={!inventoryReady || item.qty >= limit}
                             onClick={() => onUpdateQty(item.productId, item.size, 1)}
                             className="p-1.5 text-neutral-700 hover:text-[#111111] cursor-pointer"
                           >
@@ -387,7 +423,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       </div>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
 
               {/* Stepping Away Lead-Gen + Instant 10% Off Hook */}
@@ -431,6 +468,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     className="flex-1 px-3 py-2 rounded bg-white border border-neutral-300 focus:border-[#111111] focus:outline-none text-xs text-[#111111] uppercase"
                   />
                 </div>
+                {promoCode.trim() && totals && !totals.appliedPromoCode && (
+                  <p role="status" className="text-xs text-red-700">This code doesn’t apply. Check the spelling or clear it.</p>
+                )}
                 {totals?.appliedPromoCode && (
                   <p className="text-[11px] text-emerald-700 font-semibold">
                     {totals.appliedPromoCode} applied ({settings.vipDiscountPercent}% off)
@@ -440,7 +480,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             </>
           ) : (
             /* CHECKOUT FORM */
-            <form id="checkout-form" onSubmit={handleSubmitOrder} className="space-y-4">
+            <form id="checkout-form" onSubmit={handleSubmitOrder}>
+              <fieldset disabled={submitting} className="min-w-0 space-y-4">
               <div className="sr-only" aria-hidden="true">
                 <label htmlFor="chk-website-trap">Leave blank</label>
                 <input
@@ -455,7 +496,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <button
                 type="button"
-                onClick={() => setStep('bag')}
+                onClick={() => { setErrorMsg(''); setStep('bag'); }}
                 className="text-xs font-bold uppercase tracking-wider text-[#e0531f] hover:underline cursor-pointer"
               >
                 ← Back to Bag
@@ -492,10 +533,11 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       id="chk-phone"
                       type="tel"
                       required
-                      maxLength={10}
+                      autoComplete="tel-national"
+                      inputMode="numeric"
                       value={customerPhone}
                       onChange={(e) =>
-                        setCustomerPhone(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))
+                        setCustomerPhone(e.target.value.replace(/[^0-9]/g, '').replace(/^(?:91|0)(?=[6-9][0-9]{9}$)/, '').slice(0, 10))
                       }
                       placeholder="9876543210"
                       className="w-full px-3.5 py-2.5 rounded bg-neutral-50 border border-neutral-300 focus:border-[#111111] focus:bg-white focus:outline-none text-sm text-[#111111] tabular-nums"
@@ -512,6 +554,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       id="chk-pincode"
                       type="text"
                       required
+                      autoComplete="postal-code"
+                      inputMode="numeric"
                       maxLength={6}
                       value={pincode}
                       onChange={(e) =>
@@ -583,6 +627,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
                   <button
                     type="button"
+                    hidden={!upiAvailable}
                     onClick={() => setPaymentMethod('UPI_DIRECT')}
                     className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
                       paymentMethod === 'UPI_DIRECT'
@@ -597,7 +642,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   </button>
                 </div>
 
-                {paymentMethod === 'UPI_DIRECT' && totals && (
+                {upiAvailable && paymentMethod === 'UPI_DIRECT' && totals && (
                   <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-4 space-y-3.5">
                     <div className="flex flex-col sm:flex-row items-center gap-4">
                       <div className="bg-white p-2.5 rounded-lg border border-neutral-200 shrink-0">
@@ -657,11 +702,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 )}
               </div>
 
-              {errorMsg && <p className="text-xs text-red-600 font-medium">{errorMsg}</p>}
+              </fieldset>
             </form>
           )}
         </div>
 
+        {errorMsg && step !== 'confirmed' && <p role="alert" className="bg-red-50 px-5 py-3 text-sm text-red-800">{errorMsg}</p>}
         {/* Sticky Drawer Footer Summary */}
         {items.length > 0 && step !== 'confirmed' && totals && (
           <div className="p-5 bg-neutral-50 border-t border-neutral-200 space-y-3">
@@ -689,7 +735,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             {step === 'bag' ? (
               <button
                 type="button"
-                onClick={() => setStep('checkout')}
+                onClick={() => { setErrorMsg(''); setStep('checkout'); }}
                 className="w-full py-3.5 px-6 rounded bg-[#111111] hover:bg-[#e0531f] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
               >
                 Proceed to Checkout

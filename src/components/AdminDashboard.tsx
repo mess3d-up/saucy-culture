@@ -1013,7 +1013,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       Product Photo Upload
                     </span>
                     <span className="text-[10px] font-bold uppercase text-[#9eb0a5]">
-                      {cloudinaryConfigured ? 'Cloudinary Ready' : 'Set Cloudinary Env'}
+                      {cloudinaryConfigured ? 'Cloudinary Ready' : 'Use the shoot library or image URLs until Cloudinary is configured'}
                     </span>
                   </div>
 
@@ -1024,6 +1024,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       referrerPolicy="no-referrer"
                       className="w-14 h-14 rounded object-cover border border-[#24332a] bg-[#121b16] shrink-0"
                     />
+                    {cloudinaryConfigured && (
                     <div className="flex-1 flex flex-wrap gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider cursor-pointer">
                         <Upload className="w-3.5 h-3.5" />
@@ -1049,6 +1050,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         />
                       </label>
                     </div>
+                    )}
                   </div>
 
                   <select
@@ -1417,11 +1419,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                     <button
                       type="submit"
-                      disabled={sendingBlast}
+                      disabled={sendingBlast || !webPushConfigured}
                       className="px-4 py-2 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-xs font-bold uppercase inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      {sendingBlast ? 'Sending...' : 'Send Push'}
+                      {!webPushConfigured ? 'Push unavailable' : sendingBlast ? 'Sending...' : 'Send Push'}
                     </button>
                   </div>
                 </div>

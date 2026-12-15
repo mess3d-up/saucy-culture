@@ -1,8 +1,4 @@
-import { createRequire } from 'node:module';
-import type webpushTypes from 'web-push';
-
-const require = createRequire(import.meta.url);
-const webpush = require('web-push') as typeof webpushTypes;
+import * as webpush from 'web-push';
 
 export interface PushConfigStatus {
   configured: boolean;
