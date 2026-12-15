@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
@@ -98,6 +100,77 @@ export function createApiApp() {
         ok: false,
         error: err instanceof Error ? err.message : 'Database health check failed.',
       });
+    }
+  });
+
+  // Public documents always use the configured storefront origin, never the request host.
+  const origin = 'https://www.saucyculture.in';
+  const productUrl = (slug: string) => origin + '/products/' + encodeURIComponent(slug);
+  const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  const notFound = '<!doctype html><html lang="en-IN"><title>Style unavailable | Saucy Culture</title><body><h1>This style is unavailable</h1><a href="/">Shop the current collection</a></body></html>';
+  const unavailable = (res: Response) => res.status(503).set('Retry-After','120').set('Cache-Control', 'no-store')
+    .type('html').send('<!doctype html><html lang="en-IN"><title>Saucy Culture</title><body><p>The collection is temporarily unavailable. Please try again shortly.</p><a href="/">Visit the shop</a></body></html>');
+
+  app.get('/robots.txt', (_req, res) => {
+    res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/admin/\nDisallow: /api/track\n\nSitemap: ' + origin + '/sitemap.xml\n');
+  });
+
+  app.get('/sitemap.xml', async (_req, res) => {
+    try {
+      const products = await listProducts(false);
+      const urls = new Set([origin + '/', ...products.filter(p => p.active && p.slug).map(p => productUrl(p.slug))]);
+      const entries = Array.from(urls, url => '<url><loc>' + escapeHtml(url) + '</loc></url>');
+      res.type('application/xml').set('Cache-Control','public, max-age=0, s-maxage=300').send(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries.join('\n') + '\n</urlset>'
+      );
+    } catch { unavailable(res); }
+  });
+
+  app.get('/products/:slug', async (req, res) => {
+    try {
+      const [products, settings] = await Promise.all([listProducts(false), getStoreSettings()]);
+      if (settings.maintenanceMode) return unavailable(res);
+      const product = products.find(p => p.active && p.slug === req.params.slug);
+      if (!product) return res.status(404).type('html').send(notFound);
+      const url = productUrl(product.slug);
+      const title = product.name + ' | Saucy Culture India';
+      const description = (product.description || product.spec || product.name).replace(/\s+/g, ' ').trim();
+      const summary = description.length > 158 ? description.slice(0,155).replace(/\s+\S*$/, '') + '…' : description;
+      const image = new URL(product.image, origin);
+      if (!['https:', 'http:'].includes(image.protocol)) return res.status(404).type('html').send(notFound);
+      const available = Object.values(product.stockBySize).some(n => Number(n) > 0);
+      const schema = {
+        '@context': 'https://schema.org', '@type': 'Product', name: product.name,
+        description, image: [image.href], url, category: product.category,
+        brand: { '@type': 'Brand', name: 'Saucy Culture' },
+        offers: { '@type': 'Offer', url, price: product.priceINR, priceCurrency:'INR',
+          availability: 'https://schema.org/' + (available ? 'InStock' : 'OutOfStock') },
+      };
+      const meta = [
+        '<title>' + escapeHtml(title) + '</title>',
+        '<link rel="canonical" href="' + escapeHtml(url) + '" />',
+        '<meta name="description" content="' + escapeHtml(summary) + '" />',
+        '<meta property="og:type" content="product" />',
+        '<meta property="og:title" content="' + escapeHtml(title) + '" />',
+        '<meta property="og:description" content="' + escapeHtml(summary) + '" />',
+        '<meta property="og:url" content="' + escapeHtml(url) + '" />',
+        '<meta property="og:image" content="' + escapeHtml(image.href) + '" />',
+        '<meta property="og:image:alt" content="' + escapeHtml(product.name) + '" />',
+        '<script type="application/ld+json" id="page-schema">' + JSON.stringify(schema).replaceAll('<','\\u003c') + '</script>',
+      ].join('\n');
+      const intro = '<main style="max-width:54rem;margin:auto;padding:5vw"><a href="/">Saucy Culture</a><h1>' + escapeHtml(product.name) +
+        '</h1><img width="350" style="max-width:100%" src="' + escapeHtml(image.href) + '" alt="' + escapeHtml(product.name) +
+        '"><p>₹' + Number(product.priceINR).toLocaleString('en-IN') + (available ? ' · In stock' : ' · Out of stock') +
+        '</p><p>' + escapeHtml(description) + '</p><noscript>Enable JavaScript to select your size and check out.</noscript></main>';
+      const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
+      const html = template.replace(/<title>[\s\S]*?<\/script>/, () => meta)
+        .replace(/<div id="root">[\s\S]*?<\/div>/, () => '<div id="root">' + intro + '</div>');
+      if (!html.includes(meta) || !html.includes(intro)) throw new Error('Missing product template');
+      return res.type('html').set('Cache-Control', 'public, max-age=0, s-maxage=30').send(html);
+    } catch (err) {
+      console.error('Product rendering failed', err instanceof Error ? err.message : 'Unknown error');
+      return unavailable(res);
     }
   });
 
