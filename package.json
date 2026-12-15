@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "test": "tsx --test src/utils/*.test.ts",
     "start": "node --import tsx server.ts",
     "preview": "vite preview",
     "db:push": "drizzle-kit push",
@@ -21,6 +22,7 @@
     "express": "^4.21.2",
     "firebase": "^13.4.0",
     "firebase-admin": "^14.5.1",
+    "jose": "6.2.17",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "pg": "^8.23.1",
