@@ -4,9 +4,12 @@ import type { OrderItemRecord, Product } from '../types/store';
 const stream = document.querySelector<HTMLMetaElement>('meta[name="ga4-measurement-id"]')?.content.trim() || '';
 const consentKey = 'sc.analytics.v1';
 const host = 'https://www.saucyculture.in';
-const isStore = () => location.origin === host && (location.pathname === '/' || /^\/products\/[^/]+$/.test(location.pathname))
+const isShopPage = () => (location.pathname === '/' || /^\/products\/[^/]+$/.test(location.pathname))
   && !new URLSearchParams(location.search).has('track') && !new URLSearchParams(location.search).has('key');
-export const analyticsAvailable = /^G-[A-Z0-9]+$/.test(stream) && isStore();
+const isStore = () => location.origin === host && isShopPage();
+// Show the same choice in our QA preview, but never install a tag or transmit preview activity.
+export const analyticsAvailable = /^G-[A-Z0-9]+$/.test(stream) && isShopPage() &&
+  (location.origin === host || location.hostname.endsWith('-mess3dup.vercel.app'));
 export type Consent = 'allow' | 'decline' | null;
 export function savedConsent(): Consent {
   try {
@@ -14,7 +17,7 @@ export function savedConsent(): Consent {
     return value === 'allow' || value === 'decline' ? value : null;
   } catch { return null; }
 }
-const browser = window as Window & { dataLayer?: unknown[] } & Record<string, unknown>;
+const browser = window as unknown as Window & { dataLayer?: unknown[] } & Record<string, unknown>;
 let started = false;
 let allowed = false;
 let lastPage = '';
@@ -30,7 +33,12 @@ export function setMeasurement(value: Consent) {
   browser['ga-disable-' + stream] = !allowed;
   if (!allowed) {
     lastPage = '';
-    if (started) tag('consent', 'update', { analytics_storage: 'denied' });
+    if (started) {
+      tag('consent', 'update', { analytics_storage: 'denied' });
+      for (const name of ['_ga', '_ga_' + stream.slice(2)]) {
+        try { document.cookie = name + '=; Max-Age=0; Path=/; Domain=www.saucyculture.in; Secure; SameSite=Lax'; } catch { /* Storage may be disabled. */ }
+      }
+    }
     return;
   }
   try {
@@ -39,7 +47,7 @@ export function setMeasurement(value: Consent) {
     tag('js', new Date());
     tag('config', stream, {
       send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false,
-      page_location: safeLocation(), page_referrer: document.referrer.split(/[?#]/)[0], cookie_domain: 'www.saucyculture.in',
+      page_location: safeLocation(), page_referrer: document.referrer.split('/').slice(0, 3).join('/'), cookie_domain: 'www.saucyculture.in',
     });
     const script = document.createElement('script');
     script.async = true;
