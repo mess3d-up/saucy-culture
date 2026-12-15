@@ -1,98 +1,78 @@
-import React from 'react';
-import { HERO_NIGHT_COURT_IMG, MASCOT_GORILLA_IMG } from '../data/catalog';
+import { useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
+import { HERO_NIGHT_COURT_IMG } from '../data/catalog';
+import type { ApparelCategory } from '../types/store';
 
 interface HeroSectionProps {
   heroTitle?: string;
   heroSubtitle?: string;
-  onShopDrop: () => void;
+  onShopDrop: (category?: ApparelCategory) => void;
   onExploreCourt: () => void;
+  categories?: ApparelCategory[];
 }
 
-export const HeroSection: React.FC<HeroSectionProps> = ({
-  heroTitle,
-  heroSubtitle,
-  onShopDrop,
-  onExploreCourt,
-}) => {
+type Story = { category?: ApparelCategory; title: string; caption: string; photo: string; alt: string };
+
+export function HeroSection({ heroTitle, heroSubtitle, onShopDrop, onExploreCourt, categories = [] }: HeroSectionProps) {
+  const [index, setIndex] = useState(0);
+  const start = useRef<[number, number] | null>(null);
+  const stories: Story[] = [{
+    title: heroTitle?.trim() || 'The New Hoop Era',
+    caption: heroSubtitle?.trim() || 'Basketball × Streetwear · All-Star Drop',
+    photo: HERO_NIGHT_COURT_IMG, alt: 'Streetball crew under the court lights',
+  }];
+  if (categories.includes('Hoodies')) stories.push({
+    category: 'Hoodies', title: 'After Hours', caption: 'Sauce Archive · Heavyweight hoodies',
+    photo: '/assets/aistudio/70995_ef6c6085.jpg', alt: 'Back graphic on the black Sauce Flame hoodie',
+  });
+  if (categories.includes('Tees')) stories.push({
+    category: 'Tees', title: 'City Courts', caption: 'Court Essentials · Oversized tees',
+    photo: '/assets/aistudio/71004_cbbfeda8.jpg', alt: 'Saucy Culture crest tees in New Delhi',
+  });
+  const current = index % stories.length;
+  const story = stories[current];
+  const step = (change: number) => setIndex((current + change + stories.length) % stories.length);
+  const words = story.title.split(/\s+/);
+  const split = Math.ceil(words.length / 2);
   return (
-    <section
-      id="hero"
-      className="relative overflow-hidden bg-[#0c0d10] min-h-[520px] lg:min-h-[590px] flex items-center"
-    >
-      {/* Full-bleed punchy streetball editorial photo without green camo borders */}
-      <img
-        src={HERO_NIGHT_COURT_IMG}
-        alt="Saucy Culture Streetball Editorial"
-        referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-[center_22%] contrast-115 saturate-115 brightness-95"
-      />
-
-      {/* Crisp cinematic directional scrims & subtle warm ember court glow */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c]/88 via-[#0a0a0c]/25 to-[#0a0a0c]/92"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c]/90 via-transparent to-[#0a0a0c]/40"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute -bottom-24 left-1/2 -translate-x-1/2 w-[780px] h-[260px] rounded-full bg-[#e0531f]/20 blur-3xl pointer-events-none"
-      />
-
-      {/* Main Hero Content Grid */}
-      <div className="relative z-10 max-w-7xl mx-auto w-full px-5 sm:px-8 lg:px-12 py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 items-center gap-10">
-        {/* Left Punchy Brand Anchor */}
-        <div className="lg:col-span-6 flex flex-col items-start">
-          <img
-            src={MASCOT_GORILLA_IMG}
-            alt="Saucy Culture Crest"
-            referrerPolicy="no-referrer"
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border-2 border-[#e0531f] shadow-[0_12px_32px_rgba(224,83,31,0.4)] bg-[#0c0d10] mb-4"
-          />
-
-          <div className="select-none">
-            <span className="block font-graffiti text-5xl sm:text-6xl lg:text-7xl text-white leading-[0.94] drop-shadow-[0_6px_0_#e0531f]">
-              SAUCY
-            </span>
-            <span className="block font-graffiti text-5xl sm:text-6xl lg:text-7xl text-white leading-[0.98] drop-shadow-[0_6px_0_rgba(0,0,0,0.95)] mt-1">
-              CULTURE
-            </span>
+    <section id="hero" className="campaign" aria-label="Saucy Culture collections" aria-roledescription="carousel"
+      onTouchStart={e => { const p = e.touches[0]; start.current = e.touches.length === 1 ? [p.clientX, p.clientY] : null; }}
+      onTouchCancel={() => { start.current = null; }}
+      onTouchEnd={e => {
+        if (!start.current) return;
+        const [x, y] = start.current;
+        start.current = null;
+        const p = e.changedTouches[0];
+        const dx = p.clientX - x;
+        if (Math.abs(dx) > 54 && Math.abs(dx) > 1.6 * Math.abs(p.clientY - y)) step(dx > 0 ? -1 : 1);
+      }}>
+      <div className="campaign-art" data-look={story.category || 'court'}>
+        <img key={story.photo} src={story.photo} alt={story.alt} fetchPriority="high" />
+      </div>
+      <div className="campaign-inset">
+        <div className="campaign-location"><span aria-hidden="true" /> New Delhi, India</div>
+        <div className="campaign-story" aria-live="polite" aria-atomic="true">
+          <div key={story.title} className="campaign-copy">
+            <h1 className="font-display" style={story.title.length > 22 ? {fontSize:'clamp(2.7rem,6vw,6.5rem)'} : undefined}>
+              {words.slice(0,split).join(' ')}{' '}<span>{words.slice(split).join(' ')}</span>
+            </h1>
+            <p>{story.caption}</p>
+          </div>
+          <div className="campaign-actions">
+            <button type="button" className="campaign-shop" onClick={() => onShopDrop(story.category)}>
+              {story.category ? 'Shop ' + story.category : 'Shop the drop'} <ArrowUpRight size={19} aria-hidden />
+            </button>
+            <button type="button" className="campaign-look" onClick={onExploreCourt}>Lookbook</button>
           </div>
         </div>
-
-        {/* Right High-Impact Campaign Focal Point */}
-        <div className="lg:col-span-6 lg:text-right flex flex-col lg:items-end">
-          <h1
-            className="font-display text-5xl sm:text-6xl lg:text-[78px] uppercase text-white leading-[0.92] tracking-wide max-w-lg lg:ml-auto drop-shadow-[0_10px_28px_rgba(0,0,0,0.65)]"
-            style={{ textWrap: 'balance' }}
-          >
-            {heroTitle?.trim() || 'THE NEW HOOP ERA'}
-          </h1>
-
-          <p className="mt-4 text-xs sm:text-sm font-bold uppercase tracking-[0.18em] text-neutral-200">
-            {heroSubtitle?.trim() || 'BASKETBALL × STREETWEAR · ALL-STAR DROP'}
-          </p>
-
-          <div className="mt-7 flex flex-wrap items-center gap-3.5 lg:justify-end">
-            <button
-              type="button"
-              onClick={onShopDrop}
-              className="px-7 py-3.5 bg-[#e0531f] hover:bg-[#c84617] text-white text-xs sm:text-sm font-bold uppercase tracking-wider rounded transition-all shadow-[0_10px_24px_rgba(224,83,31,0.35)] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Shop the Drop
-            </button>
-            <button
-              type="button"
-              onClick={onExploreCourt}
-              className="px-7 py-3.5 bg-white hover:bg-neutral-100 text-[#111111] text-xs sm:text-sm font-bold uppercase tracking-wider rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Explore the Court
-            </button>
-          </div>
+        <div className="campaign-controls">
+          <div className="campaign-count" aria-hidden="true">0{current+1}<span><i style={{width: (100 / stories.length) + '%', transform: 'translateX(' + current * 100 + '%)'}} /></span>0{stories.length}</div>
+          {stories.length > 1 && <div className="campaign-arrows">
+            <button type="button" aria-label="Previous collection" onClick={() => step(-1)}><ArrowLeft size={20}/></button>
+            <button type="button" aria-label="Next collection" onClick={() => step(1)}><ArrowRight size={20}/></button>
+          </div>}
         </div>
       </div>
     </section>
   );
-};
+}

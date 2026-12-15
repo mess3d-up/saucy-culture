@@ -5,8 +5,9 @@ import { formatINR, getSizeStock, getTotalStock } from '../utils/commerce';
 
 interface ProductCardProps {
   product: Product;
+  preferredSize?: ApparelSize | '';
   isWishlisted: boolean;
-  onSelectProduct: (product: Product) => void;
+  onSelectProduct: (product: Product, size: ApparelSize) => void;
   onAddToCart: (product: Product, size: ApparelSize) => boolean;
   onToggleWishlist: (product: Product, size: ApparelSize) => void;
   onWishlistOutOfStock: (product: Product, size: ApparelSize) => void;
@@ -14,6 +15,7 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
+  preferredSize,
   isWishlisted,
   onSelectProduct,
   onAddToCart,
@@ -22,7 +24,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const firstAvailableSize =
     APPAREL_SIZES.find((sz) => getSizeStock(product, sz) > 0) ?? 'L';
-  const [selectedSize, setSelectedSize] = useState<ApparelSize>(firstAvailableSize);
+  const [selectedSize, setSelectedSize] = useState<ApparelSize>(preferredSize || firstAvailableSize);
+  // Use matching detail photos only. Some galleries include other colourways.
+  const alternate = product.slug === 'sauce-flame-hoodie-obsidian' || product.slug === '99-all-star-camo-jersey' || product.slug === 'sc-circular-crest-tee-stone'
+    ? undefined : product.gallery?.find(url => url && url !== product.image);
   const [justAdded, setJustAdded] = useState(false);
 
   const totalStock = getTotalStock(product);
@@ -56,17 +61,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       {/* Minimal Studio Image Stage */}
       <div>
         <div
-          className={`relative aspect-[4/4.2] w-full rounded-lg overflow-hidden border border-neutral-200/80 group-hover:border-neutral-400 transition-colors ${
+          className={`sc-image relative aspect-[4/4.2] w-full rounded-lg overflow-hidden border border-neutral-200/80 group-hover:border-neutral-400 transition-colors ${
             isWhiteCollage ? 'bg-white' : 'bg-[#f7f7f7]'
           }`}
         >
           <button
             type="button"
-            onClick={() => onSelectProduct(product)}
+            onClick={() => onSelectProduct(product, selectedSize)}
             aria-label={`View details for ${product.name}`}
             className="w-full h-full block text-left cursor-pointer"
           >
             <img
+              loading="lazy" decoding="async"
               src={product.image}
               alt={product.name}
               referrerPolicy="no-referrer"
@@ -78,6 +84,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                   : 'object-cover object-center'
               }`}
             />
+            {alternate && <img className="sc-alt" alt="" src={alternate} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}
           </button>
 
           {/* Top-right Wishlist Heart Toggle */}
@@ -113,16 +120,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <div className="flex items-center justify-center sm:justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
             <span className="whitespace-nowrap">{product.category}</span>
             {product.badge && (
-              <span className="text-[#e0531f] whitespace-nowrap shrink-0">{product.badge}</span>
+              <span className="hidden lg:inline text-[#b44212] text-right">{product.badge}</span>
             )}
           </div>
 
           <button
             type="button"
-            onClick={() => onSelectProduct(product)}
+            onClick={() => onSelectProduct(product, selectedSize)}
             className="block w-full text-center sm:text-left cursor-pointer"
           >
-            <h3 className="text-[15px] font-bold text-[#111111] group-hover:text-[#e0531f] transition-colors leading-snug line-clamp-1">
+            <h3 className="text-[15px] font-bold text-[#111111] group-hover:text-[#e0531f] transition-colors leading-snug line-clamp-2">
               {product.name}
             </h3>
           </button>
@@ -156,6 +163,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 key={sz}
                 type="button"
                 onClick={() => setSelectedSize(sz)}
+                aria-pressed={isSelected}
                 aria-label={soldOutSize ? `${sz} (Sold Out - Click to Notify)` : `Size ${sz}`}
                 className={`flex-1 py-1.5 text-[11px] font-bold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                   soldOutSize && isSelected
@@ -187,12 +195,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {isOutOfStock ? (
             <>
               <BellRing className="w-3.5 h-3.5 text-[#e0531f]" />
-              Add to Wishlist · Notify Me
+              Notify me
             </>
           ) : justAdded ? (
             `Added (${selectedSize})`
           ) : (
-            'Add to Bag'
+            `Add to bag · ${selectedSize}`
           )}
         </button>
       </div>

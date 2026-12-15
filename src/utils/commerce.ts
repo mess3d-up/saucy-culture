@@ -27,7 +27,11 @@ export function getSizeStock(product: Product, size: ApparelSize): number {
   return Math.max(0, product.stockBySize[size] ?? 0);
 }
 
+// Store policy applies to both the checkout UI and order creation on the server.
+const DIRECT_UPI_ENABLED = false;
+
 export function isUpiAvailable(upiId: string): boolean {
+  if (!DIRECT_UPI_ENABLED) return false;
   const id = upiId.trim().toLowerCase();
   return id !== 'saucyculture@upi' && /^[\w.-]+@[\w.-]+$/.test(id);
 }

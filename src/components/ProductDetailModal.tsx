@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BellRing, Heart, Ruler, ShieldCheck, Truck, X } from 'lucide-react';
 import { APPAREL_SIZES, type ApparelSize, type Product } from '../types/store';
 import { formatINR, getSizeStock } from '../utils/commerce';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  preferredSize?: ApparelSize;
   freeShippingThresholdINR: number;
   upiAvailable: boolean;
   isWishlisted: boolean;
@@ -17,6 +18,7 @@ interface ProductDetailModalProps {
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
+  preferredSize,
   freeShippingThresholdINR,
   upiAvailable,
   isWishlisted,
@@ -26,6 +28,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onWishlistOutOfStock,
   onJumpToSizeChart,
 }) => {
+  const touch = useRef<[number, number] | null>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [selectedSize, setSelectedSize] = useState<ApparelSize>('L');
   const [added, setAdded] = useState(false);
@@ -35,12 +39,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setSelectedImageIdx(0);
     setAdded(false);
     const firstAvailable = APPAREL_SIZES.find((sz) => getSizeStock(product, sz) > 0) ?? 'L';
-    setSelectedSize(firstAvailable);
-  }, [product?.id]);
+    setSelectedSize(preferredSize ?? firstAvailable);
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, [product?.id, preferredSize]);
 
   if (!product) return null;
 
   const images = Array.from(new Set([product.image, ...(product.gallery || [])])).filter(Boolean);
+  const advance = (by: number) => setSelectedImageIdx(idx => (idx + by + images.length) % images.length);
   const activeImg = images[selectedImageIdx] ?? product.image;
   const sizeStock = getSizeStock(product, selectedSize);
   const isOutOfStock = sizeStock <= 0;
@@ -61,6 +74,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onKeyDown={e => {
+        if (e.key === 'Escape') onClose();
+        if (e.key === 'ArrowRight') advance(1);
+        if (e.key === 'ArrowLeft') advance(-1);
+        if (e.key !== 'Tab') return;
+        const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])');
+        const first = buttons[0], last = buttons[buttons.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }}
       aria-label={product.name}
     >
       <div className="bg-white border border-neutral-200 rounded-xl max-w-4xl w-full overflow-hidden shadow-2xl my-auto text-[#111111]">
@@ -84,6 +108,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              ref={closeButton}
               aria-label="Close product details"
               className="p-1.5 rounded hover:bg-neutral-200 text-neutral-700 transition-colors cursor-pointer"
             >
@@ -95,9 +120,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-12">
           {/* Left Minimal Studio Gallery */}
           <div className="md:col-span-7 bg-[#f7f7f7] p-4 sm:p-6 flex flex-col gap-3">
-            <div className="aspect-[4/3.6] w-full rounded-lg overflow-hidden bg-white border border-neutral-200">
+            <div onTouchStart={e => {const p = e.touches[0]; touch.current = e.touches.length === 1 ? [p.clientX, p.clientY] : null;}}
+              onTouchEnd={e => {
+                if (!touch.current) return;
+                const [x,y] = touch.current;
+                touch.current = null;
+                const p = e.changedTouches[0];
+                const dx = p.clientX - x;
+                if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(p.clientY - y)) advance(dx > 0 ? -1 : 1);
+              }}
+              className="sc-gallery relative aspect-[4/3.6] w-full rounded-lg overflow-hidden bg-white border border-neutral-200">
               <img
-                src={activeImg}
+                key={activeImg} src={activeImg}
                 alt={product.name}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain p-2"
@@ -105,12 +139,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
 
             {images.length > 1 && (
-              <div className="grid grid-cols-5 gap-2">
-                {images.slice(0, 5).map((imgUrl, idx) => (
+              <div className="grid grid-cols-6 gap-2">
+                {images.map((imgUrl, idx) => (
                   <button
                     key={imgUrl + idx}
                     type="button"
                     onClick={() => setSelectedImageIdx(idx)}
+                    aria-pressed={idx === selectedImageIdx}
                     aria-label={`View image ${idx + 1}`}
                     className={`aspect-square rounded overflow-hidden border bg-white transition-colors cursor-pointer ${
                       idx === selectedImageIdx

@@ -29,3 +29,99 @@
 .font-graffiti {
   font-family: 'Permanent Marker', cursive;
 }
+
+/* Campaign and collection */
+.storefront { --accent:#ff652e; --paper:#faf9f5; }
+.storefront :is(button,a,select):focus-visible {outline:3px solid #fa6a32;outline-offset:3px}
+.storefront :is(section,#collections,#size-chart) {scroll-margin-top:76px}
+.storefront header {box-shadow:0 3px 18px #00000008}
+.storefront header nav button {position:relative;border:none;transition:color .2s}
+.storefront header nav button:after {content:'';position:absolute;inset:auto 0 -4px;height:2px;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .22s ease}
+.storefront header nav button:hover:after {transform:scaleX(1)}
+.campaign {isolation:isolate;position:relative;overflow:hidden;background:#0b0c0c;color:var(--paper);touch-action:pan-y pinch-zoom}
+.campaign-art {position:absolute;inset:0 0 0 23%;z-index:-2}
+.campaign-art img {width:100%;height:100%;object-fit:cover;object-position:54% 42%;animation:sc-photo .85s ease-out both}
+.campaign-art:not([data-look=court]) {left:39%}
+.campaign-art[data-look=Hoodies] img {object-position:center 56%}
+.campaign-art[data-look=Tees] img {object-position:center 61%}
+.campaign:before {content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0b0c0c 23%,#0b0c0cc7 33%,transparent 62%),linear-gradient(0deg,#050504a8,transparent 24%);z-index:-1}
+.campaign:has(.campaign-art:not([data-look=court])):before {background:linear-gradient(90deg,#0b0c0c 39%,transparent 65%),linear-gradient(0deg,#0009,transparent 23%)}
+.campaign-inset {max-width:1600px;margin:auto;padding:clamp(26px,3.6vw,64px) max(5vw,24px) 28px;display:flex;flex-direction:column;justify-content:space-between;min-height:clamp(525px,46vw,790px);gap:30px}
+.campaign-location,.campaign-count,.campaign-copy p,.campaign-actions {display:flex;align-items:center;font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;gap:12px}
+.campaign-location span {width:32px;height:10px;transform:skew(-26deg);background:repeating-linear-gradient(90deg,var(--accent) 0 7px,transparent 7px 11px)}
+.campaign-story {max-width:48%}
+.campaign-copy {animation:sc-rise .52s cubic-bezier(.16,.65,.28,1) both}
+.campaign-copy h1 {font-size:clamp(76px,min(8.6vw,15vh),158px);text-transform:uppercase;letter-spacing:-.018em;line-height:.99;overflow-wrap:anywhere;text-wrap:balance}
+.campaign-copy h1 span {display:block;color:var(--accent)}
+.campaign-copy p {margin:22px 0 26px;color:#f7f5ee;font-size:clamp(10px,.88vw,13px);letter-spacing:.12em}
+.campaign-actions {gap:28px;letter-spacing:.09em}
+.campaign button {cursor:pointer;text-transform:uppercase;transition:color .2s,background .2s,transform .2s}
+.campaign-shop {display:inline-flex;align-items:center;justify-content:center;gap:22px;background:var(--accent);color:#100e0b;padding:16px 23px;border-radius:2px;font-weight:800;font-size:13px;letter-spacing:.045em}
+.campaign-shop svg {transition:transform .25s}
+.campaign-shop:hover svg {transform:translate(3px,-3px)}
+.campaign-shop:hover,.campaign-arrows button:hover {background:var(--paper);color:#111}
+.campaign-look {padding:10px 0 5px;border-bottom:1px solid currentColor}
+.campaign-look:hover {color:var(--accent)}
+.campaign-controls {display:flex;align-items:center;justify-content:space-between;min-height:44px}
+.campaign-count {font-variant-numeric:tabular-nums;letter-spacing:.07em}
+.campaign-count span {width:95px;height:2px;background:#ffffff47}
+.campaign-count i {display:block;height:100%;background:var(--accent);transition:transform .4s ease}
+.campaign-arrows {display:flex;gap:10px}
+.campaign-arrows button {width:44px;height:44px;display:grid;place-items:center;border-radius:100%;border:1px solid #ffffff99;background:#0b0c0c50}
+.shop-toolbar {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:20px;padding-bottom:20px;border-bottom:1px solid #ddd}
+.shop-filters,.shop-categories {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.shop-filters select,.shop-categories button {color:#222;min-height:40px;border:1px solid #d8d8d8;padding:0 12px;font-size:12px;font-weight:700;border-radius:3px;cursor:pointer;transition:color .25s,background .25s,border-color .25s}
+.shop-categories button {border-radius:30px;padding:0 18px}
+.shop-categories button:hover,.shop-filters select:hover {border-color:#111}
+.shop-categories [aria-pressed=true] {background:#111;color:white;border-color:#111}
+.shop-filters select {max-width:190px;background:white}
+.shop-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:44px 24px}
+.shop-grid article {min-width:0;animation:sc-rise .42s ease-out backwards}
+.shop-grid article:nth-child(4n+2){animation-delay:.05s}
+.shop-grid article:nth-child(4n+3){animation-delay:.1s}
+.shop-grid article:nth-child(4n){animation-delay:.15s}
+.shop-grid article h3 {min-height:2.75em;line-height:1.36;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.shop-grid [role=group] button {min-height:36px}
+.shop-grid article>div:last-child>button {min-height:44px}
+.shop-grid .sc-image {border-radius:3px;aspect-ratio:4/5;position:relative}
+.sc-image img {transition:transform .5s,opacity .4s}
+.sc-alt {position:absolute;inset:0;object-fit:cover;width:100%;height:100%;opacity:0;pointer-events:none}
+@media(hover:hover){.sc-image:hover .sc-alt {opacity:1;transform:scale(1.035)}}
+.storefront [role=dialog] {animation:sc-fade .2s ease-out}
+.storefront [role=dialog]>div:only-child,.storefront .sc-gallery img {animation:sc-rise .26s ease-out}
+.storefront footer a:hover {color:var(--accent)}
+.storefront button:active:not(:disabled) {scale:.97}
+@keyframes sc-photo {from {transform:scale(1.05);opacity:.3} to {transform:scale(1);opacity:1}}
+@keyframes sc-rise {from {opacity:0;transform:translateY(15px)} to {opacity:1;transform:translateY(0)}}
+@keyframes sc-fade {from {opacity:0} to {opacity:1}}
+@media(max-width:1023px){
+  .shop-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:35px 16px}
+  .campaign-copy h1 {font-size:8.5vw}
+  .campaign-inset {min-height:480px}
+  .campaign-actions {gap:20px}
+  .campaign-copy p {max-width:270px;line-height:1.7}
+}
+@media(max-width:767px){
+  .campaign-inset {min-height:clamp(560px,128vw,650px);padding:24px 6% 17px;gap:18px}
+  .campaign-art,.campaign-art:not([data-look=court]) {inset:0 0 22% 0}
+  .campaign-art img {object-position:56% center}
+  .campaign:before,.campaign:has(.campaign-art:not([data-look=court])):before {background:linear-gradient(0deg,#0b0c0c 23%,#0b0c0cbb 39%,transparent 65%,#0007)}
+  .campaign-story {margin-top:auto;max-width:none;padding-top:160px}
+  .campaign-copy h1 {font-size:clamp(56px,15.2vw,85px);text-shadow:0 2px 30px #0006}
+  .campaign-copy p {margin:15px 0 19px;max-width:none;letter-spacing:.09em}
+  .campaign-shop {padding:14px 18px;font-size:12px;gap:15px}
+  .campaign-location,.campaign-count {font-size:10px}
+  .shop-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 12px}
+  .shop-grid article h3 {font-size:13px}
+  .shop-grid article [role=group] {gap:2px}
+  .shop-grid article [role=group] button {font-size:10px;min-width:0}
+  .shop-grid article>div:last-child>button {font-size:10px;letter-spacing:.02em;padding:8px 3px;white-space:normal}
+  .shop-categories,.shop-filters {flex-wrap:nowrap;gap:5px;width:100%}
+  .shop-categories button,.shop-filters select {min-width:0;font-size:clamp(10px,2.9vw,12px);padding:0 5px;flex:1 1 auto;min-height:38px}
+  .shop-filters select {width:32%;max-width:none;padding:0 2px}
+  .shop-toolbar {gap:12px;padding-bottom:14px}
+}
+@media(prefers-reduced-motion:reduce){
+  html {scroll-behavior:auto}
+  .storefront *, .storefront *::before, .storefront *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
