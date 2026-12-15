@@ -44,17 +44,17 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({ topic, settings, onClo
           {topic === 'shipping' && (
             <>
               <p>
-                Orders above{' '}
+                Orders of{' '}
                 <strong className="text-[#111111]">
                   {formatINR(settings.freeShippingThresholdINR)}
                 </strong>{' '}
-                ship free across India. Orders under the threshold carry a flat{' '}
+                or more ship free across India. Orders under the threshold carry a flat{' '}
                 <strong className="text-[#111111]">{formatINR(settings.shippingFeeINR)}</strong>{' '}
                 courier fee.
               </p>
               <p>
-                Dispatch takes 24–48 business hours from our New Delhi studio after COD or UPI UTR
-                confirmation. Metro delivery takes 2–4 days; rest of India 4–6 days.
+                Dispatch takes 24–48 business hours from our New Delhi studio after cash on delivery
+                confirmation. Delivery takes 2–4 days in metro cities and 4–6 days elsewhere.
               </p>
             </>
           )}
@@ -66,7 +66,7 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({ topic, settings, onClo
                 exchange or store credit from the date of delivery.
               </p>
               <p>
-                To request a size swap, message our WhatsApp support desk with your{' '}
+                To request a size swap, email <a className="underline" href={'mailto:' + settings.supportEmail}>{settings.supportEmail}</a> with your{' '}
                 <strong className="text-[#111111]">SC-IN-XXXXXX</strong> Order ID and unboxing
                 video/photo.
               </p>
@@ -77,12 +77,12 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({ topic, settings, onClo
             <>
               <p>
                 Customer phone numbers and delivery addresses are isolated strictly for courier
-                fulfillment and COD/UPI verification. Saucy Culture never sells or shares member
+                fulfillment and COD verification. Saucy Culture never sells or shares member
                 contact lists.
               </p>
               <p>
                 Support Desk: <a className="underline" href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
-              {settings.supportWhatsapp && <span> · WhatsApp +{settings.supportWhatsapp}</span>}
+              {settings.supportWhatsapp && <span> · <a className="underline" href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp}</a></span>}
               </p>
             </>
           )}
