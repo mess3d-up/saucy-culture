@@ -1,3 +1,4 @@
+import { analyticsAvailable, savedConsent, setMeasurement, trackPage, trackBag, trackLayout } from './lib/storeAnalytics';
 import { ArrowLeft, ArrowRight, GalleryHorizontalEnd, Grid2X2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
@@ -24,7 +25,7 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { formatINR, getSizeStock, isUpiAvailable } from './utils/commerce';
+import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies } from './utils/commerce';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
   default: module.AdminDashboard,
@@ -121,15 +122,36 @@ function StorefrontApp() {
       url, description:detail, image:[preview.image], category:selectedProduct.category,
       brand:{'@type':'Brand',name:'Saucy Culture'},
       offers:{'@type':'Offer', url, price:selectedProduct.priceINR, priceCurrency:'INR',
+        ...merchantPolicies(selectedProduct.priceINR, settings),
         seller:{'@type':'OnlineStore','@id':'https://www.saucyculture.in/#store',name:'Saucy Culture',url:'https://www.saucyculture.in/'},
         availability: 'https://schema.org/' + (APPAREL_SIZES.some(size => getSizeStock(selectedProduct, size) > 0) ? 'InStock' : 'OutOfStock')},
     }] : { '@context':'https://schema.org', '@type':'WebSite', name:'Saucy Culture', url, inLanguage:'en-IN',
       publisher:{'@type':'OnlineStore','@id':url+'#store',name:'Saucy Culture',areaServed:'IN',url,logo:'https://www.saucyculture.in/src/assets/images/mascot_sc_gorilla_1794886206502.jpg'} });
-  }, [productPath, selectedProduct, viewMode]);
+  }, [productPath, selectedProduct, viewMode, settings]);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
   const [trackTokenPrefill, setTrackTokenPrefill] = useState('');
   const [policyTopic, setPolicyTopic] = useState<PolicyTopic>(null);
+  const [consent, setConsent] = useState(savedConsent);
+  const [showChoice, setShowChoice] = useState(!consent);
+  const chooseCookies = (choice: 'allow' | 'decline') => {
+    setMeasurement(choice);
+    setConsent(choice);
+    setShowChoice(false);
+  };
+  useEffect(() => {
+    if (viewMode !== 'store' || storeStatus !== 'ready' || settings.maintenanceMode) return;
+    setMeasurement(consent);
+    if (consent === 'allow') trackPage(selectedProduct);
+  }, [consent, viewMode, storeStatus, settings.maintenanceMode, productPath, selectedProduct]);
+  const bagWasOpen = useRef(false);
+  useEffect(() => {
+    if (cartOpen && !bagWasOpen.current && cartItems.length) trackBag('view_cart', cartItems);
+    bagWasOpen.current = cartOpen;
+  }, [cartOpen, cartItems]);
+  const showAnalytics = analyticsAvailable && showChoice && storeStatus === 'ready' && !cartOpen && !wishlistOpen &&
+    !selectedProduct && !policyTopic && !trackModalOpen && !leadModalOpen;
+
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -327,6 +349,7 @@ function StorefrontApp() {
       setBagNotice(item ? `Your bag already has the maximum of ${limit} in size ${size}.` : 'Up to 30 different items fit in one order.');
       return false;
     }
+    trackBag('add_to_cart', [{ productId: live.id, name: live.name, size, priceINR: live.priceINR, qty: 1 }]);
     setCartItems((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.size === size);
       if (idx >= 0) {
@@ -352,6 +375,10 @@ function StorefrontApp() {
   const handleUpdateCartQty = (productId: string, size: ApparelSize, delta: number) => {
     const live = activeProducts.find((p) => p.id === productId);
     const limit = live ? Math.min(10, getSizeStock(live, size)) : 0;
+    const row = cartItems.find(item => item.productId === productId && item.size === size);
+    if (row && (delta < 0 || row.qty < limit)) {
+      trackBag(delta > 0 ? 'add_to_cart' : 'remove_from_cart', [{...row, qty: 1, priceINR: live?.priceINR ?? row.priceINR}]);
+    }
     setCartItems((prev) =>
       prev
         .map((item) =>
@@ -364,6 +391,8 @@ function StorefrontApp() {
   };
 
   const handleRemoveCartItem = (productId: string, size: ApparelSize) => {
+    const row = cartItems.find(item => item.productId === productId && item.size === size);
+    if (row) trackBag('remove_from_cart', [row]);
     setCartItems((prev) =>
       prev.filter((item) => !(item.productId === productId && item.size === size))
     );
@@ -523,6 +552,20 @@ function StorefrontApp() {
           onExploreCourt={() => scrollToSection('the-court')}
         />
 
+        {showAnalytics && (
+          <aside id="analytics-choice" tabIndex={-1} aria-label="Analytics preferences" className="bg-[#f6f5f1] text-neutral-900 border-b border-neutral-200">
+            <div className="max-w-[1450px] mx-auto px-4 sm:px-6 lg:px-12 py-4 flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
+              <div>
+                <h2 className="font-bold text-sm mb-1">Analytics cookies</h2>
+                <p className="text-xs leading-relaxed text-neutral-700">Allow Google Analytics to measure visits, product views, bag activity and orders? You can change your choice in Cookie settings.</p>
+              </div>
+              <div className="flex gap-2 shrink-0 text-xs font-bold">
+                <button type="button" className="flex-1 md:flex-none min-h-10 px-3 border border-neutral-400 cursor-pointer rounded" onClick={() => chooseCookies('decline')}>Decline</button>
+                <button type="button" className="flex-1 md:flex-none min-h-10 px-3 bg-neutral-900 text-white cursor-pointer rounded" onClick={() => chooseCookies('allow')}>Allow analytics</button>
+              </div>
+            </div>
+          </aside>
+        )}
         <section id="shop" className="py-10 md:py-16 bg-white" aria-labelledby="shop-title">
           <div id="collections" className="max-w-[1450px] mx-auto px-3.5 sm:px-6 lg:px-12 space-y-5 md:space-y-7">
             <div className="flex items-end justify-between gap-3">
@@ -534,8 +577,8 @@ function StorefrontApp() {
                   {storeStatus === 'ready' && filteredProducts.length + (filteredProducts.length === 1 ? ' style' : ' styles')}
                 </span>
                 {filteredProducts.length > 1 && <div className="sc-layout" role="group" aria-label="Product layout">
-                  <button type="button" aria-pressed={!swipeView} onClick={() => setSwipeView(false)}><Grid2X2 size={15} aria-hidden />Grid</button>
-                  <button type="button" aria-pressed={swipeView} onClick={() => setSwipeView(true)}><GalleryHorizontalEnd size={16} aria-hidden />Swipe</button>
+                  <button type="button" aria-pressed={!swipeView} onClick={() => { if (swipeView) trackLayout(false); setSwipeView(false); }}><Grid2X2 size={15} aria-hidden />Grid</button>
+                  <button type="button" aria-pressed={swipeView} onClick={() => { if (!swipeView) trackLayout(true); setSwipeView(true); }}><GalleryHorizontalEnd size={16} aria-hidden />Swipe</button>
                 </div>}
               </div>
             </div>
@@ -748,6 +791,14 @@ function StorefrontApp() {
               >
                 Privacy &amp; Terms
               </button>
+              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer" onClick={() => {
+                setShowChoice(true);
+                window.requestAnimationFrame(() => {
+                  const panel = document.getElementById('analytics-choice');
+                  panel?.focus({ preventScroll: true });
+                  panel?.scrollIntoView({ block: 'center' });
+                });
+              }}>Cookie settings</button>}
             </div>
           </div>
 
@@ -768,6 +819,7 @@ function StorefrontApp() {
           </div>
         </div>
       </footer>
+
 
       {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
       <ProductDetailModal
