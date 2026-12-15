@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { merchantPolicies } from './commerce.js';
 import type { Product } from '../types/store.js';
 
 // Run entirely offline in the test worker. No live property, network, or real orders.
@@ -66,4 +67,16 @@ test('GA4 waits for consent, deduplicates page views and excludes tracking links
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+
+test('India offer markup follows the current free shipping threshold and exchange terms', () => {
+  const settings = { freeShippingThresholdINR: 1999, shippingFeeINR: 149 };
+  const offer = merchantPolicies(1699, settings);
+  assert.equal(offer.shippingDetails.shippingRate.value, 149);
+  assert.equal(offer.shippingDetails.shippingDestination.addressCountry, 'IN');
+  assert.equal(merchantPolicies(1999, settings).shippingDetails.shippingRate.value, 0);
+  assert.equal(merchantPolicies(2100, { ...settings, freeShippingThresholdINR: 2600, shippingFeeINR: 99 }).shippingDetails.shippingRate.value, 99);
+  assert.equal(offer.hasMerchantReturnPolicy.merchantReturnDays, 7);
+  assert.deepEqual(offer.hasMerchantReturnPolicy.refundType, ['https://schema.org/ExchangeRefund', 'https://schema.org/StoreCreditRefund']);
 });
