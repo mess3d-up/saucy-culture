@@ -1,6 +1,6 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import * as schema from './schema';
+import * as schema from './schema.js';
 
 const { Pool } = pg;
 
@@ -44,7 +44,11 @@ export function getDb() {
     poolInstance = new Pool({
       connectionString: url,
       max: 10,
+      connectionTimeoutMillis: 8000,
       ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    });
+    poolInstance.on('error', (error) => {
+      console.error('Idle PostgreSQL connection lost', error.message);
     });
   }
 
