@@ -60,7 +60,7 @@ test('CSV opens customer text as text and preserves numeric totals', () => {
 
 test('offline API rejects signed-out access and non-COD checkout', async () => {
   // Only this isolated test process uses memory-based rate limits. No production DB or Google calls.
-  const env = ['DATABASE_URL', 'VERCEL', 'VERCEL_ENV', 'NODE_ENV'];
+  const env = ['DATABASE_URL', 'VERCEL', 'VERCEL_ENV', 'NODE_ENV', 'ADMIN_PASSWORD', 'ADMIN_STAFF_PASSWORDS'];
   const saved = env.map(k => process.env[k]);
   env.forEach(k => { delete process.env[k]; });
   try {
@@ -71,6 +71,18 @@ test('offline API rejects signed-out access and non-COD checkout', async () => {
       const addr = server.address();
       assert.ok(addr && typeof addr === 'object');
       const host = 'http://127.0.0.1:' + addr.port;
+      const loginUrl = host + '/api/session/login';
+      const attempt = (source: string, name: string) => fetch(loginUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Store-Admin': source },
+        body: JSON.stringify({ name, password: 'test-only-invalid-value' }),
+      });
+      const denied = await attempt('1', 'owner');
+      assert.equal(denied.status, 401);
+      assert.equal(denied.headers.get('set-cookie'), null);
+      assert.equal((await attempt('0', 'owner')).status, 403);
+      process.env.ADMIN_PASSWORD = 'isolated-test-credential-12345';
+      assert.equal((await attempt('1', 'owner')).status, 401);
+      assert.equal((await attempt('1', 'staff@example.invalid')).status, 401);
       for (const [method, path] of [['GET','dashboard'],['PUT','settings'],['POST','photos'],['POST','team'],['DELETE','audit-logs']]) {
         const reply = await fetch(host + '/api/admin/' + path, { method });
         assert.equal(reply.status, 401);
