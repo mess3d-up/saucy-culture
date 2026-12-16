@@ -36,12 +36,14 @@ async function adminFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const token = await getAdminIdToken();
   const res = await fetch(url, {
     ...init,
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
   });
+  if (res.status === 401 || res.status === 403) window.dispatchEvent(new Event('sc-admin-locked'));
   return parseApiResponse<T>(res);
 }
 
@@ -250,7 +252,7 @@ export async function releaseExpiredOrdersAdmin(): Promise<{ releasedCount: numb
 }
 
 export async function updateStoreSettingsAdmin(
-  settings: Omit<StoreSettings, 'updatedAt'>
+  settings: StoreSettings
 ): Promise<StoreSettings> {
   const data = await adminFetch<{ settings: StoreSettings }>('/api/admin/settings', {
     method: 'PUT',
@@ -323,12 +325,45 @@ export async function pruneAuditLogsOwnerAdmin(
  * Compresses large camera images on the client if needed and uploads directly
  * to Cloudinary using a short-lived Admin-authenticated SHA-1 signature.
  */
-export async function uploadProductImageCloudinary(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) {
+export async function uploadStoreImage(file: File, cloudinary = false): Promise<string> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Select a valid image file (JPG, PNG, or WEBP).');
   }
   if (file.size > 15 * 1024 * 1024) {
     throw new Error('Image must be smaller than 15 MB.');
+  }
+
+  // Render a fresh image for both storage providers. Never send the original file or its EXIF.
+  const bitmap = await createImageBitmap(file);
+  let uploadBlob: Blob | null = null;
+  try {
+    if (bitmap.width * bitmap.height > 50000000) throw new Error('Use a photo under 50 megapixels.');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('This browser cannot resize photos.');
+    for (const edge of [1920, 1600, 1200, 960]) {
+      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      uploadBlob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.84));
+      if (uploadBlob && uploadBlob.size <= 1048576) break;
+    }
+  } finally { bitmap.close(); }
+  if (!uploadBlob || uploadBlob.size > 1048576) throw new Error('Try a smaller image.');
+  if (!cloudinary) {
+    const jpeg = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onerror = () => reject(new Error('Unable to read photo.'));
+      reader.readAsDataURL(uploadBlob!);
+    });
+    const result = await adminFetch<{ url: string }>('/api/admin/photos', {
+      method: 'POST', body: JSON.stringify({ jpeg }),
+    });
+    return result.url;
   }
 
   const sig = await adminFetch<{
@@ -340,31 +375,8 @@ export async function uploadProductImageCloudinary(file: File): Promise<string> 
     signature: string;
   }>('/api/admin/cloudinary-signature', { method: 'POST' });
 
-  let uploadBlob: Blob = file;
-  try {
-    if (file.size > 1.8 * 1024 * 1024 && typeof createImageBitmap === 'function') {
-      const bitmap = await createImageBitmap(file);
-      const maxDim = 1600;
-      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        const compressed = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, 'image/webp', 0.86)
-        );
-        if (compressed) uploadBlob = compressed;
-      }
-      bitmap.close();
-    }
-  } catch {
-    // Fallback to raw file upload if canvas resizing fails
-  }
-
   const form = new FormData();
-  form.append('file', uploadBlob, file.name);
+  form.append('file', uploadBlob, 'store-photo.jpg');
   form.append('api_key', sig.apiKey);
   form.append('timestamp', String(sig.timestamp));
   form.append('folder', sig.folder);
