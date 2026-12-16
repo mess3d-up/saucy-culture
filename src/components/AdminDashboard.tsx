@@ -1,3 +1,4 @@
+import { StoreStudio } from './StoreStudio';
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
@@ -37,9 +38,9 @@ import {
   updateOrderStatusAdmin,
   updateRestockAlertStatusAdmin,
   updateStoreSettingsAdmin,
-  uploadProductImageCloudinary,
+  uploadStoreImage,
 } from '../lib/api';
-import { auth, signInWithGoogle, signOutUser, SUPER_ADMIN_EMAIL } from '../lib/firebase';
+import { auth, signInWithGoogle, signOutUser } from '../lib/firebase';
 import {
   APPAREL_CATEGORIES,
   APPAREL_SIZES,
@@ -140,6 +141,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [sendingBlast, setSendingBlast] = useState(false);
 
   // Settings & Team Form state
+  const [studioBusy, setStudioBusy] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [settingsForm, setSettingsForm] = useState<StoreSettings>(initialSettings);
   const [newAdminEmail, setNewAdminEmail] = useState('');
 
@@ -151,11 +154,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.setTimeout(() => setStatusNotice(''), 4000);
   };
 
-  const refreshAdminData = useCallback(async () => {
+  const lastLoaded = React.useRef(initialSettings);
+  const refreshAdminData = useCallback(async (resetDraft = false) => {
     const [dash, audit] = await Promise.all([fetchAdminDashboard(), fetchAuditLogsAdmin()]);
     setProducts(dash.products);
     setSettings(dash.settings);
-    setSettingsForm(dash.settings);
+    const previous = lastLoaded.current;
+    lastLoaded.current = dash.settings;
+    setSettingsForm(current => resetDraft || current === previous ? dash.settings : current);
     setOrders(dash.orders);
     setCircleMembers(dash.circleMembers);
     setCartLeads(dash.cartLeads);
@@ -171,29 +177,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, []);
 
   useEffect(() => {
+    let revision = 0;
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      const check = ++revision;
       setUser(nextUser);
       setAuthError('');
+      setIsOwner(false);
+      setIsAuthorized(false);
+      setAuthChecking(!!nextUser);
       if (!nextUser) {
-        setIsAuthorized(false);
-        setIsOwner(false);
-        setAuthChecking(false);
+        setOrders([]); setAdminList([]); setCartLeads([]); setAuditLogs([]);
+        setCircleMembers([]); setRestockAlerts([]);
         return;
       }
       try {
         const identity = await checkAdminIdentity();
-        setIsAuthorized(true);
-        setIsOwner(identity.isOwner);
-        await refreshAdminData();
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Authorization check failed.');
-        setIsAuthorized(false);
+        if (check !== revision) return;
+        await refreshAdminData(true);
+        if (check === revision && auth.currentUser?.uid === nextUser.uid) {
+          setIsOwner(identity.isOwner);
+          setIsAuthorized(true);
+        }
+      } catch {
+        if (check === revision) setAuthError('Could not open the store. Check your access and try signing in again.');
       } finally {
-        setAuthChecking(false);
+        if (check === revision) setAuthChecking(false);
       }
     });
-    return () => unsub();
+    return () => { revision++; unsub(); };
   }, [refreshAdminData]);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
+    const maxIdle = 30 * 60 * 1000;
+    let last = Date.now(), active = true;
+    const lock = () => {
+      if (!active) return;
+      active = false;
+      setIsAuthorized(false); setIsOwner(false);
+      void signOutUser().catch(() => setAuthError('Please close this tab to finish signing out.'));
+    };
+    const timedOut = () => Date.now() - last >= maxIdle;
+    const touch = () => { if (timedOut()) lock(); else last = Date.now(); };
+    const check = () => {
+      if (timedOut()) { lock(); return; }
+      if (!document.hidden) void checkAdminIdentity().catch(lock);
+    };
+    const idle = window.setInterval(() => { if (timedOut()) lock(); }, 15000);
+    const refresh = window.setInterval(check, 300000);
+    const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'];
+    events.forEach(e => window.addEventListener(e, touch, { passive: true }));
+    window.addEventListener('sc-admin-locked', lock);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      window.clearInterval(idle); window.clearInterval(refresh);
+      events.forEach(e => window.removeEventListener(e, touch));
+      window.removeEventListener('sc-admin-locked', lock);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [isAuthorized]);
 
   const resetProductForm = () => {
     setEditingProductId(null);
@@ -236,9 +281,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file) return;
     setUploadingImage(true);
     try {
-      const secureUrl = await uploadProductImageCloudinary(file);
+      const secureUrl = await uploadStoreImage(file, cloudinaryConfigured);
       setProdImage(secureUrl);
-      showNotice('Primary photo uploaded directly to Cloudinary.');
+      showNotice('Photo uploaded. Save the product to publish it.');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Image upload failed.');
     } finally {
@@ -246,20 +291,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const galleryPhotos = prodGalleryText.split(/\n|,/).map(url => url.trim()).filter(Boolean);
   const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
+    if (files.length + galleryPhotos.length > 8) { showNotice('Use up to eight gallery photos.'); return; }
     setUploadingImage(true);
     try {
       const urls: string[] = [];
-      for (const f of files.slice(0, 6)) {
-        urls.push(await uploadProductImageCloudinary(f));
+      for (const f of files) {
+        urls.push(await uploadStoreImage(f, cloudinaryConfigured));
       }
       setProdGalleryText((prev) =>
         [prev.trim(), ...urls].filter((line) => line.length > 0).join('\n')
       );
-      showNotice(`Uploaded ${urls.length} gallery photo(s) to Cloudinary.`);
+      showNotice(`Uploaded ${urls.length} gallery photo(s). Save to publish.`);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Gallery upload failed.');
     } finally {
@@ -290,7 +337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     if (cleanImage.startsWith('data:') || cleanImage.length > 2000) {
-      showNotice('Upload via Cloudinary or enter an image URL under 2,000 characters.');
+      showNotice('Upload a photo or enter an image URL under 2,000 characters.');
       return;
     }
 
@@ -299,6 +346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const slugBase = rawSlug.length >= 2 ? rawSlug : `${rawSlug || 'sc'}-drop`;
     const productId =
       editingProductId ?? `${slugBase.slice(0, 60)}-${Date.now().toString(36).slice(-4)}`;
+    if (galleryPhotos.length > 8) { showNotice('Use up to eight gallery photos.'); return; }
     const galleryList = prodGalleryText
       .split(/\n|,/)
       .map((s) => s.trim())
@@ -392,14 +440,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (studioBusy || publishing) return;
+    if (settingsForm.maintenanceMode !== settings.maintenanceMode && !window.confirm(settingsForm.maintenanceMode
+      ? 'Pause the public shop and checkout now?' : 'Reopen the public shop and checkout now?')) return;
+    setPublishing(true);
     try {
       await updateStoreSettingsAdmin(settingsForm);
-      await refreshAdminData();
+      await refreshAdminData(true);
       onCatalogOrSettingsChanged();
-      showNotice('Storefront, Hero & UPI settings updated live.');
+      showNotice('Storefront changes published.');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Unable to save settings.');
-    }
+    } finally { setPublishing(false); }
   };
 
   const handleAddAdmin = async (e: React.FormEvent) => {
@@ -410,6 +462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     try {
+      if (!window.confirm('Grant ' + clean + ' access to edit the storefront, manage orders and view customer details?')) return;
       await addAdminEmail(clean);
       setNewAdminEmail('');
       await refreshAdminData();
@@ -504,17 +557,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <h1 className="font-display text-4xl uppercase">SAUCY CULTURE ADMIN</h1>
             <p className="text-sm text-[#9eb0a5]">
-              Sign in with an authorized Google account to manage orders, UPI verification,
-              Cloudinary product drops, and tamper-evident audit logs.
+              Sign in with an approved Google account. Sessions lock after 30 minutes of inactivity.
             </p>
           </div>
 
           {user && !isAuthorized && (
             <div className="bg-[#090b0a] border border-[#ff6b6b]/50 rounded-lg p-3.5 text-xs text-[#ff6b6b] space-y-2">
               <p>
-                Signed in as <strong>{user.email}</strong>, which is not yet on the Saucy Culture
-                admin roster. Ask the owner ({SUPER_ADMIN_EMAIL}) to add your email under Team
-                Access.
+                Access could not be confirmed for <strong>{user.email}</strong>. Ask the store owner to check your access.
               </p>
               <button
                 type="button"
@@ -530,7 +580,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
-            onClick={() => void signInWithGoogle()}
+            onClick={() => void signInWithGoogle().catch(() => setAuthError('Google sign-in did not finish. Allow the pop-up and try again.'))}
             className="w-full py-3.5 px-5 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
           >
             Sign in with Google
@@ -670,7 +720,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Settings className="w-4 h-4" />
-            Settings &amp; Team
+            Storefront &amp; Team
           </button>
           <button
             type="button"
@@ -1006,14 +1056,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                {/* Cloudinary Direct Photo Upload + Shoot Library */}
+                {/* Upload + shoot library */}
                 <div className="bg-[#090b0a] border border-[#24332a] rounded-lg p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase text-[#d8e0db]">
                       Product Photo Upload
                     </span>
                     <span className="text-[10px] font-bold uppercase text-[#9eb0a5]">
-                      {cloudinaryConfigured ? 'Cloudinary Ready' : 'Use the shoot library or image URLs until Cloudinary is configured'}
+                      {cloudinaryConfigured ? 'Cloudinary Ready' : 'Store uploads · JPEG, PNG or WebP · 15 MB max'}
                     </span>
                   </div>
 
@@ -1024,14 +1074,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       referrerPolicy="no-referrer"
                       className="w-14 h-14 rounded object-cover border border-[#24332a] bg-[#121b16] shrink-0"
                     />
-                    {cloudinaryConfigured && (
+                    {(
                     <div className="flex-1 flex flex-wrap gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-[11px] font-bold uppercase tracking-wider cursor-pointer">
                         <Upload className="w-3.5 h-3.5" />
                         {uploadingImage ? 'Uploading...' : 'Upload Main Photo'}
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp"
                           disabled={uploadingImage}
                           onChange={(e) => void handlePrimaryImageUpload(e)}
                           className="sr-only"
@@ -1042,7 +1092,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         + Gallery Photos
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp"
                           multiple
                           disabled={uploadingImage}
                           onChange={(e) => void handleGalleryUpload(e)}
@@ -1081,8 +1131,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
-                    Gallery Image URLs (one per line)
+                    Gallery photos · {galleryPhotos.length} / 8
                   </label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {galleryPhotos.slice(0,8).map((url,i) => <div key={i} className="rounded-md overflow-hidden bg-black p-1">
+                      {/^(https:\/\/|\/(assets|media|src\/assets)\/)/i.test(url) && <img src={url} alt={'Gallery ' + (i+1)} referrerPolicy="no-referrer" className="w-20 h-24 object-cover" />}
+                      <div className="flex justify-between items-center text-xs">
+                        <button type="button" disabled={!i || uploadingImage} aria-label={'Move photo ' + (i+1) + ' earlier'}
+                          className="p-2 disabled:opacity-40" onClick={() => {
+                            const ordered = [...galleryPhotos];
+                            [ordered[i-1], ordered[i]] = [ordered[i], ordered[i-1]];
+                            setProdGalleryText(ordered.join('\n'));
+                          }}>←</button>
+                        <button type="button" className="p-1 text-[#ff977c]" disabled={uploadingImage}
+                          onClick={() => setProdGalleryText(galleryPhotos.filter((_,j) => j !== i).join('\n'))}>Remove</button>
+                      </div>
+                    </div>)}
+                  </div>
+                  <label className="text-xs text-[#b1c2b6]">Or paste photo URLs, one per line</label>
                   <textarea
                     rows={2}
                     value={prodGalleryText}
@@ -1620,73 +1686,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="lg:col-span-7 bg-[#121b16] border border-[#24332a] rounded-xl p-6 space-y-4"
             >
               <h2 className="font-display text-2xl uppercase">
-                Storefront CMS &amp; Free UPI Config
+                Storefront studio
               </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
-                    Hero Headline
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={60}
-                    value={settingsForm.heroTitle}
-                    onChange={(e) =>
-                      setSettingsForm((prev) => ({ ...prev, heroTitle: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded bg-[#090b0a] border border-[#24332a] text-sm text-[#f4efe6]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
-                    Hero Subtitle
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={100}
-                    value={settingsForm.heroSubtitle}
-                    onChange={(e) =>
-                      setSettingsForm((prev) => ({ ...prev, heroSubtitle: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded bg-[#090b0a] border border-[#24332a] text-sm text-[#f4efe6]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
-                    Merchant UPI ID (0% Fee QR)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={settingsForm.upiId}
-                    onChange={(e) =>
-                      setSettingsForm((prev) => ({ ...prev, upiId: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded bg-[#090b0a] border border-[#24332a] text-sm text-[#f4efe6]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
-                    UPI Display Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={settingsForm.upiMerchantName}
-                    onChange={(e) =>
-                      setSettingsForm((prev) => ({ ...prev, upiMerchantName: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded bg-[#090b0a] border border-[#24332a] text-sm text-[#f4efe6]"
-                  />
-                </div>
-              </div>
-
+              <StoreStudio value={settingsForm} change={setSettingsForm} products={products}
+                busy={studioBusy || publishing} setBusy={setStudioBusy}
+                upload={file => uploadStoreImage(file, cloudinaryConfigured)} />
+              <h3 className="pt-4 border-t border-[#35453c] font-display text-xl uppercase">Shipping &amp; promotions</h3>
+              <p className="text-xs text-[#b1c2b6]">Cash on delivery only. Prices and shipping fees are in rupees.</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-[#d8e0db] mb-1">
@@ -1820,12 +1826,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </span>
               </label>
 
-              <button
-                type="submit"
-                className="px-6 py-3 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
-              >
-                Save Store Settings
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="submit" disabled={studioBusy || publishing || settingsForm === settings}
+                  className="px-5 py-3 rounded-md bg-[#c44413] text-white text-xs font-bold uppercase tracking-wider disabled:opacity-50">
+                  {publishing ? 'Publishing…' : 'Publish storefront'}
+                </button>
+                <button type="button" disabled={studioBusy || publishing || settingsForm === settings}
+                  onClick={() => { if (window.confirm('Discard unpublished storefront changes?')) setSettingsForm(settings); }}
+                  className="underline text-xs disabled:opacity-50">Discard changes</button>
+                <span role="status" className="text-xs text-[#b1c2b6]">{settingsForm === settings ? 'Up to date' : 'Unpublished changes'}</span>
+              </div>
             </form>
 
             {/* Admin Team Access */}
@@ -1864,11 +1874,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <ul className="space-y-2 text-xs">
                 <li className="px-3 py-2.5 rounded bg-[#090b0a] border border-[#24332a] flex items-center justify-between">
-                  <span className="font-semibold text-[#f4efe6]">{SUPER_ADMIN_EMAIL}</span>
+                  <span className="font-semibold text-[#f4efe6]">{isOwner ? user.email : 'Store owner'}</span>
                   <span className="text-[#e0531f] font-bold uppercase">Owner</span>
                 </li>
                 {adminList
-                  .filter((adm) => adm.email !== SUPER_ADMIN_EMAIL)
+                  .filter((adm) => adm.role !== 'SUPER_ADMIN')
                   .map((adm) => (
                     <li
                       key={adm.email}
@@ -1879,10 +1889,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            void removeAdminEmail(adm.email).then(async () => {
+                            window.confirm('Remove store access for ' + adm.email + '?') && void removeAdminEmail(adm.email).then(async () => {
                               await refreshAdminData();
-                              showNotice(`Revoked access for ${adm.email}.`);
-                            })
+                              showNotice('Revoked access for ' + adm.email + '.');
+                            }).catch(() => showNotice('Could not remove access. Try again.'))
                           }
                           className="text-[#ff6b6b] font-bold uppercase hover:underline cursor-pointer"
                         >
