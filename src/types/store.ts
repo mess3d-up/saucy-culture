@@ -105,7 +105,13 @@ export interface CircleMember {
   joinedAt?: unknown;
 }
 
+export interface HomeContent {
+  banners: { title: string; caption: string; alt: string; photo: string; enabled: boolean }[];
+  looks: { id: string; caption: string; location: string; src: string; slugs: string[] }[];
+}
+
 export interface StoreSettings {
+  homepage?: HomeContent;
   upiId: string;
   upiMerchantName: string;
   freeShippingThresholdINR: number;
@@ -196,5 +202,3 @@ export interface AuditVerificationResult {
   brokenAtSeq: number | null;
   reason?: string;
 }
-
-
