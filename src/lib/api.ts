@@ -47,9 +47,23 @@ async function adminFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return parseApiResponse<T>(res);
 }
 
+// One bounded retry for read-only storefront requests on a transient cold-start failure.
+async function loadCatalogResource(url: string, signal?: AbortSignal): Promise<Response> {
+  const load = () => fetch(url, { signal, cache: 'no-store' });
+  try {
+    const response = await load();
+    if (response.status < 500) return response;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+  await new Promise(resolve => setTimeout(resolve, 550));
+  signal?.throwIfAborted();
+  return load();
+}
+
 // Public Storefront Calls
 export async function fetchProducts(signal?: AbortSignal): Promise<Product[]> {
-  const res = await fetch('/api/products', { signal, cache: 'no-store' });
+  const res = await loadCatalogResource('/api/products', signal);
   const { products } = await parseApiResponse<{ products: Product[] }>(res);
   if (!Array.isArray(products) || !products.every((p) =>
     p && typeof p.id === 'string' && typeof p.name === 'string' &&
@@ -64,7 +78,7 @@ export async function fetchProducts(signal?: AbortSignal): Promise<Product[]> {
 }
 
 export async function fetchStoreSettings(signal?: AbortSignal): Promise<StoreSettings> {
-  const res = await fetch('/api/settings', { signal, cache: 'no-store' });
+  const res = await loadCatalogResource('/api/settings', signal);
   const { settings } = await parseApiResponse<{ settings: StoreSettings }>(res);
   if (!settings || typeof settings.maintenanceMode !== 'boolean' ||
       ![settings.upiId, settings.upiMerchantName, settings.vipPromoCode,
@@ -208,7 +222,7 @@ export async function seedInitialCatalogIfEmpty(): Promise<{ seededProducts: num
 }
 
 export async function saveProductAdmin(
-  product: Omit<Product, 'createdAt' | 'updatedAt'>,
+  product: Product,
   isNew: boolean
 ): Promise<{
   product: Product;
