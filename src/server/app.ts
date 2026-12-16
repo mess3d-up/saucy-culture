@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
 import { buildRestockPitch, merchantPolicies } from '../utils/commerce.js';
-import { extractRequestIp, isOwnerEmail, verifyBearerToken } from './auth.js';
+import { extractRequestIp, isOwnerEmail, verifySession, sameSiteRequest, login, logout } from './auth.js';
 import { dispatchWebPushBatch, getWebPushStatus } from './push.js';
 import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit.js';
 import {
@@ -46,7 +46,7 @@ interface AdminRequest extends Request {
 
 async function requireAdmin(req: AdminRequest, res: Response, next: NextFunction) {
   try {
-    const identity = await verifyBearerToken(req);
+    const identity = await verifySession(req);
     const role = await getAdminRole(identity.email);
     if (!role) {
       res.status(403).json({ error: 'Account is not authorized for Saucy Culture Admin.' });
@@ -65,7 +65,7 @@ async function requireAdmin(req: AdminRequest, res: Response, next: NextFunction
     next();
   } catch (err) {
     res.status(401).json({
-      error: 'Sign in again with an authorized Google account.',
+      error: 'Sign in again.',
     });
   }
 }
@@ -82,6 +82,16 @@ export function createApiApp() {
     next();
   });
   // Authenticate the entire namespace before reading potentially large request bodies.
+  app.use('/api/session', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!sameSiteRequest(_req) || !_req.is('application/json')) {
+      res.status(403).json({ error: 'Request denied.' }); return;
+    }
+    next();
+  });
+  app.post('/api/session/login', rateLimitMiddleware({ name: 'admin_login', windowMs: 900000, maxRequests: 8 }),
+    express.json({ limit: '2kb' }), (req, res, next) => { void login(req, res, getAdminRole).catch(next); });
+  app.post('/api/session/logout', (req, res, next) => { void logout(req, res).catch(next); });
   app.use('/api/admin', requireAdmin);
   app.post('/api/admin/photos', rateLimitMiddleware({ name: 'admin_photos', windowMs: 60000, maxRequests: 25 }),
     express.json({ limit: '1450kb' }), async (req: AdminRequest, res) => {
