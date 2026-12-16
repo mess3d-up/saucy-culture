@@ -86,3 +86,21 @@ test('offline API rejects signed-out access and non-COD checkout', async () => {
     env.forEach((k,i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
   }
 });
+
+test('the real campaigns and looks validate and render in the editor with all slides intact', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { StoreStudio } = await import('../components/StoreStudio.js');
+  const { lookDefaults } = await import('../components/CourtAndCircleSection.js');
+  const { campaignDefaults } = await import('../components/HeroSection.js');
+  const homepage = homeContent({ banners: campaignDefaults, looks: lookDefaults });
+  assert.equal(homepage.looks.length, 8);
+  assert.equal(homepage.banners.length, 3);
+  const markup = renderToStaticMarkup(createElement(StoreStudio, {
+    value: { ...DEFAULT_STORE_SETTINGS, homepage, heroTitle: 'Preview headline' },
+    change: () => {}, products: INITIAL_PRODUCTS, busy: false, setBusy: () => {}, upload: async () => '',
+  }));
+  assert.match(markup, /Preview headline/);
+  assert.match(markup, /Upload photo/);
+  assert.match(markup, /Shop the look/);
+});
