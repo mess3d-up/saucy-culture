@@ -846,13 +846,13 @@ export async function placeCustomerOrder(params: {
   assertProductionDatabaseConfigured();
 
   if (!Array.isArray(params?.items) || params.items.length === 0) {
-    throw new Error('Your bag is empty.');
+    throw new StoreInputError('Your bag is empty.');
   }
   if (params.items.length > 30) {
-    throw new Error('Too many cart lines in one order.');
+    throw new StoreInputError('Too many cart lines in one order.');
   }
-  if (params.paymentMethod !== 'COD' && params.paymentMethod !== 'UPI_DIRECT') {
-    throw new Error('Select Cash on Delivery or Direct UPI.');
+  if (!['COD'].includes(params.paymentMethod)) {
+    throw new StoreInputError('Choose Cash on Delivery at checkout.');
   }
   const inputErr = validateCheckoutInput({
     customerName: String(params.customerName ?? ''),
@@ -863,7 +863,7 @@ export async function placeCustomerOrder(params: {
     paymentMethod: params.paymentMethod,
     upiRef: String(params.upiRef ?? ''),
   });
-  if (inputErr) throw new Error(inputErr);
+  if (inputErr) throw new StoreInputError(inputErr);
 
   const uniqueProductIds = Array.from(
     new Set(
@@ -873,15 +873,16 @@ export async function placeCustomerOrder(params: {
     )
   ).sort();
   if (uniqueProductIds.length === 0) {
-    throw new Error('Invalid item in bag.');
+    throw new StoreInputError('Invalid item in bag.');
   }
 
   function verifyQuote(settings: StoreSettings, currentTotal: number) {
+    if (settings.maintenanceMode) throw new StoreInputError('Checkout is temporarily paused. Try again later.');
     if (params.paymentMethod === 'UPI_DIRECT' && !isUpiAvailable(settings.upiId)) {
-      throw new Error('Direct UPI is unavailable. Please choose Cash on Delivery.');
+      throw new StoreInputError('Direct UPI is unavailable. Please choose Cash on Delivery.');
     }
     if (params.totalINR !== undefined && params.totalINR !== currentTotal) {
-      throw new Error('The total has changed. Please review your bag before placing the order.');
+      throw new StoreInputError('The total has changed. Please review your bag before placing the order.');
     }
   }
 
@@ -944,12 +945,12 @@ export async function placeCustomerOrder(params: {
       for (const item of authoritative.items) {
         const stock = updatedStocks.get(item.productId);
         if (!stock) {
-          throw new Error(`Product "${item.name}" is no longer available.`);
+          throw new StoreInputError(`Product "${item.name}" is no longer available.`);
         }
         const currentQty = Math.max(0, stock[item.size] ?? 0);
         const nextQty = currentQty - item.qty;
         if (nextQty < 0) {
-          throw new Error(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
+          throw new StoreInputError(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
         }
         stock[item.size] = nextQty;
       }
@@ -1029,12 +1030,12 @@ export async function placeCustomerOrder(params: {
   for (const item of authoritative.items) {
     const prod = store.products.find((p) => p.id === item.productId);
     if (!prod) {
-      throw new Error(`Product "${item.name}" is no longer available.`);
+      throw new StoreInputError(`Product "${item.name}" is no longer available.`);
     }
     const currentQty = Math.max(0, prod.stockBySize[item.size] ?? 0);
     const nextQty = currentQty - item.qty;
     if (nextQty < 0) {
-      throw new Error(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
+      throw new StoreInputError(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
     }
     prod.stockBySize[item.size] = nextQty;
     prod.updatedAt = nowIso;
@@ -1176,10 +1177,10 @@ export async function joinOurCircle(params: {
   const cleanName = String(params?.nickname ?? '').trim();
   const cleanPhone = String(params?.whatsappPhone ?? '').trim();
   if (cleanName.length < 2) {
-    throw new Error('Enter your court nickname (at least 2 characters).');
+    throw new StoreInputError('Enter your court nickname (at least 2 characters).');
   }
   if (!/^[6-9][0-9]{9}$/.test(cleanPhone)) {
-    throw new Error('Enter a valid 10-digit Indian WhatsApp number.');
+    throw new StoreInputError('Enter a valid 10-digit Indian WhatsApp number.');
   }
   const memberId = `wa_${cleanPhone}`;
   const vipCode = (await getStoreSettings()).vipPromoCode.trim().toUpperCase();
@@ -1224,10 +1225,10 @@ export async function saveCartLead(params: {
 }): Promise<string> {
   const validated = validateLeadContact(String(params?.contact ?? ''));
   if (!validated.valid) {
-    throw new Error(validated.error);
+    throw new StoreInputError(validated.error);
   }
   if (!Array.isArray(params.itemsSummary) || params.itemsSummary.length === 0) {
-    throw new Error('Cart summary cannot be empty.');
+    throw new StoreInputError('Cart summary cannot be empty.');
   }
   const leadId = `lead_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1272,7 +1273,7 @@ export async function saveRestockAlert(params: {
 }): Promise<string> {
   const validated = validateLeadContact(String(params?.contact ?? ''));
   if (!validated.valid) {
-    throw new Error(validated.error);
+    throw new StoreInputError(validated.error);
   }
   const alertId = `restock_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1314,7 +1315,7 @@ export async function savePushSubscription(input: PushSubscriptionInput): Promis
   const p256dh = String(input?.keys?.p256dh ?? '').trim();
   const auth = String(input?.keys?.auth ?? '').trim();
   if (!/^[A-Za-z0-9\-_=]{20,200}$/.test(p256dh) || !/^[A-Za-z0-9\-_=]{10,100}$/.test(auth)) {
-    throw new Error('Invalid push subscription encryption keys.');
+    throw new StoreInputError('Invalid push subscription encryption keys.');
   }
   const subId = `psub_${Buffer.from(endpoint).toString('base64url').slice(-18)}`;
   const nowIso = new Date().toISOString();
@@ -1490,7 +1491,7 @@ export async function saveProductAdmin(
   actor: ActorContext
 ): Promise<{ product: Product; restockedSizes: ApparelSize[] }> {
   const cleanName = input.name.trim().slice(0, 100);
-  if (cleanName.length < 2) throw new Error('Product name must be at least 2 characters.');
+  if (cleanName.length < 2) throw new StoreInputError('Product name must be at least 2 characters.');
 
   if (!APPAREL_CATEGORIES.includes(input.category) || !Number.isSafeInteger(input.priceINR) || input.priceINR < 1 || input.priceINR > 500000 ||
       typeof input.active !== 'boolean' || typeof input.featured !== 'boolean' ||
@@ -1731,7 +1732,7 @@ export async function updateOrderStatusAdmin(
   ];
 
   if (!VALID_ORDER_STATUSES.includes(nextStatus)) {
-    throw new Error('Invalid order status.');
+    throw new StoreInputError('Invalid order status.');
   }
 
   if (hasDatabaseUrl()) {
@@ -1744,7 +1745,7 @@ export async function updateOrderStatusAdmin(
         .where(eq(ordersTable.id, orderId))
         .for('update')
         .limit(1);
-      if (!order) throw new Error('Order not found.');
+      if (!order) throw new StoreInputError('Order not found.');
 
       const shouldDeduct = !order.stockDeducted && ACTIVE_FULFILLMENT_STATUSES.includes(nextStatus);
       const shouldRestore = order.stockDeducted && nextStatus === 'CANCELLED';
@@ -1769,13 +1770,13 @@ export async function updateOrderStatusAdmin(
           const map = grouped.get(item.productId);
           if (!map) {
             if (shouldDeduct) {
-              throw new Error(`Product "${item.name}" no longer exists to re-reserve stock.`);
+              throw new StoreInputError(`Product "${item.name}" no longer exists to re-reserve stock.`);
             }
             continue;
           }
           const nextQty = (map[item.size] ?? 0) + deltaSign * item.qty;
           if (shouldDeduct && nextQty < 0) {
-            throw new Error(
+            throw new StoreInputError(
               `Insufficient stock (${map[item.size] ?? 0} left) for ${item.name} (${item.size}).`
             );
           }
@@ -1850,7 +1851,7 @@ export async function updateOrderStatusAdmin(
 
   const store = readLocalStore();
   const order = store.orders.find((o) => o.id === orderId);
-  if (!order) throw new Error('Order not found.');
+  if (!order) throw new StoreInputError('Order not found.');
 
   const prevStatus = order.paymentStatus;
   const shouldDeduct = !order.stockDeducted && ACTIVE_FULFILLMENT_STATUSES.includes(nextStatus);
@@ -1870,7 +1871,7 @@ export async function updateOrderStatusAdmin(
         const prod = store.products.find((p) => p.id === pid);
         const avail = prod ? Math.max(0, prod.stockBySize[sz] ?? 0) : 0;
         if (!prod || avail < need) {
-          throw new Error(`Insufficient stock (${avail} left) for ${pid} (${sz}).`);
+          throw new StoreInputError(`Insufficient stock (${avail} left) for ${pid} (${sz}).`);
         }
       }
     }
@@ -2003,11 +2004,11 @@ export async function updateStoreSettingsAdmin(
 
 export async function addAdminEmail(email: string, actor: ActorContext): Promise<void> {
   if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
-    throw new Error('Only the Store Owner can add admin team members.');
+    throw new StoreInputError('Only the Store Owner can add admin team members.');
   }
   const cleanEmail = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error('Enter a valid Google email address.');
+    throw new StoreInputError('Enter a valid Google email address.');
   }
 
   if (hasDatabaseUrl()) {
@@ -2043,10 +2044,10 @@ export async function addAdminEmail(email: string, actor: ActorContext): Promise
 export async function removeAdminEmail(email: string, actor: ActorContext): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
   if (cleanEmail === OWNER_EMAIL) {
-    throw new Error('Owner access cannot be removed.');
+    throw new StoreInputError('Owner access cannot be removed.');
   }
   if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
-    throw new Error('Only the Store Owner can revoke admin team members.');
+    throw new StoreInputError('Only the Store Owner can revoke admin team members.');
   }
 
   if (hasDatabaseUrl()) {
@@ -2171,7 +2172,7 @@ export async function pruneAuditLogsOwnerOnly(
   mode: 'CLEAR_ALL' | 'KEEP_RECENT'
 ): Promise<{ deletedCount: number }> {
   if (!canManageAuditLogs(actor.email)) {
-    throw new Error('Forbidden: Only the Store Owner can modify or clear audit logs.');
+    throw new StoreInputError('Forbidden: Only the Store Owner can modify or clear audit logs.');
   }
 
   if (hasDatabaseUrl()) {
