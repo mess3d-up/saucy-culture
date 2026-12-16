@@ -513,6 +513,8 @@ async function appendAuditPg(
   entityId: string,
   details: unknown
 ): Promise<AuditLogEntry> {
+  // Serialize hash-chain heads across simultaneous edits, including photo uploads.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('saucy-audit-chain'))`);
   const [prev] = await tx
     .select({
       seq: adminAuditLogsTable.seq,
@@ -2202,6 +2204,7 @@ export async function pruneAuditLogsOwnerOnly(
     await ensurePgReady();
     const db = getDb()!;
     return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('saucy-audit-chain'))`);
       const existing = await tx
         .select()
         .from(adminAuditLogsTable)
