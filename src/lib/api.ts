@@ -32,14 +32,12 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
 }
 
 async function adminFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const { getAdminIdToken } = await import('./firebase');
-  const token = await getAdminIdToken();
   const res = await fetch(url, {
     ...init,
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      'X-Store-Admin': '1',
       ...(init?.headers ?? {}),
     },
   });
