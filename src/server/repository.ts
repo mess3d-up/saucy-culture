@@ -1,3 +1,5 @@
+import { homeContent, photoPath, validateSettings, StoreInputError } from '../utils/storeEditor.js';
+import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,7 +23,7 @@ import {
   storeSettingsTable,
 } from '../db/schema.js';
 import {
-  APPAREL_SIZES,
+  APPAREL_SIZES, APPAREL_CATEGORIES,
   type AdminAccess,
   type ApparelCategory,
   type ApparelSize,
@@ -302,6 +304,17 @@ async function ensurePgReady(): Promise<void> {
         support_whatsapp TEXT NOT NULL,
         support_email TEXT NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS sc_home_content (
+        id TEXT PRIMARY KEY, content JSONB NOT NULL
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS sc_store_photos (
+        id TEXT PRIMARY KEY, jpeg BYTEA NOT NULL CHECK (octet_length(jpeg) <= 1048576),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
     await db.execute(sql`
@@ -588,7 +601,9 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       .from(storeSettingsTable)
       .where(eq(storeSettingsTable.id, 'main'))
       .limit(1);
-    return rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS;
+    const result = await db.execute(sql`SELECT content FROM sc_home_content WHERE id = 'main'`);
+    const homepage = result.rows[0]?.content as StoreSettings['homepage'];
+    return { ...(rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS), ...(homepage ? { homepage } : {}) };
   }
 
   return readLocalStore().settings;
@@ -1477,7 +1492,12 @@ export async function saveProductAdmin(
   const cleanName = input.name.trim().slice(0, 100);
   if (cleanName.length < 2) throw new Error('Product name must be at least 2 characters.');
 
-  const safePrice = Math.min(500000, Math.max(1, Math.round(input.priceINR)));
+  if (!APPAREL_CATEGORIES.includes(input.category) || !Number.isSafeInteger(input.priceINR) || input.priceINR < 1 || input.priceINR > 500000 ||
+      typeof input.active !== 'boolean' || typeof input.featured !== 'boolean' ||
+      !APPAREL_SIZES.every(size => Number.isSafeInteger(input.stockBySize?.[size]) && input.stockBySize[size] >= 0 && input.stockBySize[size] <= 100000)) {
+    throw new StoreInputError('Check the category, price and each size quantity.');
+  }
+  const safePrice = input.priceINR;
   const slugBase = slugifyProductName(cleanName).slice(0, 70);
   const safeSlug = slugBase.length >= 2 ? slugBase : `${slugBase || 'sc'}-drop`;
   const productId =
@@ -1501,15 +1521,9 @@ export async function saveProductAdmin(
       : undefined;
 
   const badge = input.badge?.trim() ? input.badge.trim().slice(0, 30) : undefined;
-  const gallery = (input.gallery ?? [])
-    .map((g) => g.trim())
-    .filter((g) => g.length > 0 && g.length <= 2000 && !g.startsWith('data:'))
-    .slice(0, 8);
-
-  const cleanImage = input.image.trim().slice(0, 2000);
-  if (!cleanImage || cleanImage.startsWith('data:')) {
-    throw new Error('Provide a valid Cloudinary URL, image URL, or library asset path.');
-  }
+  if (!Array.isArray(input.gallery) || input.gallery.length > 8) throw new StoreInputError('Use up to eight gallery photos.');
+  const gallery = [...new Set(input.gallery.map(photoPath))];
+  const cleanImage = photoPath(input.image);
 
   const nowIso = new Date().toISOString();
 
@@ -1523,6 +1537,13 @@ export async function saveProductAdmin(
         .where(eq(productsTable.id, productId))
         .limit(1);
 
+      if (isNew && existing) throw new StoreInputError('This product already exists. Refresh the catalogue.');
+      if (!isNew && !existing) throw new StoreInputError('This product is no longer available. Refresh the catalogue.');
+      if (isNew) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${safeSlug}))`);
+        const matches = await tx.select({ id: productsTable.id }).from(productsTable).where(eq(productsTable.slug, safeSlug)).limit(1);
+        if (matches.length) throw new StoreInputError('A product already uses this address. Choose a more specific name.');
+      }
       const restockedSizes: ApparelSize[] = [];
       if (existing) {
         for (const sz of APPAREL_SIZES) {
@@ -1536,7 +1557,7 @@ export async function saveProductAdmin(
         await tx
           .update(productsTable)
           .set({
-            slug: safeSlug,
+            slug: existing.slug,
             name: cleanName,
             category: input.category,
             collection: (input.collection.trim() || 'All-Star Drop').slice(0, 60),
@@ -1603,9 +1624,11 @@ export async function saveProductAdmin(
     }
   }
 
+  if (isNew && store.products.some(p => p.slug === safeSlug || p.id === productId)) throw new StoreInputError('This product already exists.');
+  if (!isNew && idx < 0) throw new StoreInputError('Refresh the catalogue.');
   const savedProduct: Product = {
     id: productId,
-    slug: safeSlug,
+    slug: idx >= 0 ? store.products[idx].slug : safeSlug,
     name: cleanName,
     category: input.category,
     collection: (input.collection.trim() || 'All-Star Drop').slice(0, 60),
@@ -1894,10 +1917,12 @@ export async function updateOrderStatusAdmin(
 }
 
 export async function updateStoreSettingsAdmin(
-  settings: Omit<StoreSettings, 'updatedAt'>,
+  settings: StoreSettings,
   actor: ActorContext
 ): Promise<StoreSettings> {
+  validateSettings(settings);
   const clean: StoreSettings = {
+    ...(settings.homepage ? { homepage: homeContent(settings.homepage) } : {}),
     upiId: settings.upiId.trim(),
     upiMerchantName: settings.upiMerchantName.trim(),
     freeShippingThresholdINR: Math.max(0, Math.round(settings.freeShippingThresholdINR)),
@@ -1919,6 +1944,15 @@ export async function updateStoreSettingsAdmin(
     await ensurePgReady();
     const db = getDb()!;
     return db.transaction(async (tx) => {
+      const lock = await tx.execute(sql`SELECT updated_at FROM store_settings WHERE id = 'main' FOR UPDATE`);
+      const last = lock.rows[0]?.updated_at;
+      if (last && settings.updatedAt !== new Date(String(last instanceof Date ? last.toISOString() : last)).toISOString()) {
+        throw new StoreInputError('Settings were changed elsewhere. Refresh before publishing your changes.');
+      }
+      if (clean.homepage) {
+        await tx.execute(sql`INSERT INTO sc_home_content (id, content) VALUES ('main', ${JSON.stringify(clean.homepage)}::jsonb)
+          ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content`);
+      }
       await tx
         .insert(storeSettingsTable)
         .values({
@@ -1968,7 +2002,7 @@ export async function updateStoreSettingsAdmin(
 }
 
 export async function addAdminEmail(email: string, actor: ActorContext): Promise<void> {
-  if (actor.role !== 'OWNER' && actor.email !== OWNER_EMAIL) {
+  if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
     throw new Error('Only the Store Owner can add admin team members.');
   }
   const cleanEmail = email.trim().toLowerCase();
@@ -2011,7 +2045,7 @@ export async function removeAdminEmail(email: string, actor: ActorContext): Prom
   if (cleanEmail === OWNER_EMAIL) {
     throw new Error('Owner access cannot be removed.');
   }
-  if (actor.role !== 'OWNER' && actor.email !== OWNER_EMAIL) {
+  if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
     throw new Error('Only the Store Owner can revoke admin team members.');
   }
 
@@ -2201,4 +2235,27 @@ export async function pruneAuditLogsOwnerOnly(
   });
   writeLocalStore(store);
   return { deletedCount };
+}
+
+// Content-addressed media survives deployments. Only the authenticated upload route can write.
+export async function storePhoto(bytes: Buffer, actor: ActorContext): Promise<string> {
+  const id = createHash('sha256').update(bytes).digest('hex');
+  const db = getDb();
+  if (!db) throw new StoreInputError('Connect the store database before uploading files.');
+  await ensurePgReady();
+  await db.transaction(async tx => {
+    const result = await tx.execute(sql`INSERT INTO sc_store_photos (id, jpeg)
+      VALUES (${id}, decode(${bytes.toString('base64')}, 'base64')) ON CONFLICT (id) DO NOTHING RETURNING id`);
+    if (result.rows.length) await appendAuditPg(tx, actor, 'PHOTO_UPLOAD', 'photo', id, { bytes: bytes.length });
+  });
+  return '/media/' + id + '.jpg';
+}
+export async function readPhoto(file: string): Promise<Buffer | undefined> {
+  if (!/^[a-f0-9]{64}\.jpg$/.test(file)) return undefined;
+  const db = getDb();
+  if (!db) return undefined;
+  await ensurePgReady();
+  const result = await db.execute(sql`SELECT jpeg FROM sc_store_photos WHERE id = ${file.slice(0,64)}`);
+  const photo = result.rows[0]?.jpeg;
+  return Buffer.isBuffer(photo) ? photo : undefined;
 }
