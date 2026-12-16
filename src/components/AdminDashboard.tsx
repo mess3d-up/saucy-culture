@@ -112,6 +112,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [courierDrafts, setCourierDrafts] = useState<Record<string, { courier: string; tracking: string }>>({});
 
   // Product Form state
+  const editingVersion = React.useRef<unknown>(undefined);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState<ApparelCategory>('Tees');
@@ -241,6 +242,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [isAuthorized]);
 
   const resetProductForm = () => {
+    editingVersion.current = undefined;
     setEditingProductId(null);
     setProdName('');
     setProdCategory('Tees');
@@ -258,6 +260,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const loadProductIntoEditor = (p: Product) => {
+    editingVersion.current = p.updatedAt;
     setEditingProductId(p.id);
     setProdName(p.name);
     setProdCategory(p.category);
@@ -358,6 +361,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await saveProductAdmin(
         {
           id: productId,
+          updatedAt: editingVersion.current,
           slug: slugBase,
           name: cleanName,
           category: prodCategory,
