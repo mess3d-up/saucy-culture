@@ -1,5 +1,7 @@
 import {
   boolean,
+  check,
+  customType,
   integer,
   jsonb,
   pgTable,
@@ -7,7 +9,9 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import type {
+  HomeContent,
   ApparelCategory,
   ApparelSize,
   LeadChannel,
@@ -169,3 +173,15 @@ export const adminAuditLogsTable = pgTable('admin_audit_logs', {
   entryHash: text('entry_hash').notNull(),
   createdAt: text('created_at').notNull(),
 });
+
+export const homeContentTable = pgTable('sc_home_content', {
+  id: text('id').primaryKey(),
+  content: jsonb('content').$type<HomeContent>().notNull(),
+});
+
+const jpegBytes = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+export const storePhotosTable = pgTable('sc_store_photos', {
+  id: text('id').primaryKey(),
+  jpeg: jpegBytes('jpeg').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, table => [check('sc_store_photos_jpeg_check', sql`octet_length(${table.jpeg}) <= 1048576`)]);

@@ -3,9 +3,10 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Sparkles } from 'lucide-rea
 import { LOOKBOOK_SHOTS } from '../data/catalog';
 import { joinOurCircle } from '../lib/api';
 import { formatINR, getSizeStock } from '../utils/commerce';
-import { APPAREL_SIZES, type ApparelSize, type Product } from '../types/store';
+import { APPAREL_SIZES, type ApparelSize, type HomeContent, type Product } from '../types/store';
 
 interface CourtAndCircleSectionProps {
+  content?: HomeContent;
   catalog: Product[];
   onShopProduct: (item: Product, size: ApparelSize) => void;
   vipPromoCode: string;
@@ -32,20 +33,21 @@ const productsByShot: Record<string, string[]> = {
   'off-duty': ['sauce-flame-hoodie-cream'],
 };
 
-const shots = [
+export const lookDefaults = [
   LOOKBOOK_SHOTS[0], LOOKBOOK_SHOTS[1],
   { id: 'after-hours', src: '/assets/aistudio/70995_ef6c6085.jpg', caption: 'Flame hoodie in obsidian', location: 'After hours' },
   LOOKBOOK_SHOTS[4], LOOKBOOK_SHOTS[2],
   { id: 'off-duty', src: '/assets/aistudio/70998_ee7af414.jpg', caption: 'Flame hoodie in cream', location: 'Off duty' },
   LOOKBOOK_SHOTS[3], LOOKBOOK_SHOTS[5],
-];
+].map(shot => ({ ...shot, slugs: productsByShot[shot.id] }));
 
-function ShopTheLook({ catalog, onShopProduct }: Pick<CourtAndCircleSectionProps, 'catalog' | 'onShopProduct'>) {
+function ShopTheLook({ catalog, onShopProduct, content }: Pick<CourtAndCircleSectionProps, 'catalog' | 'onShopProduct' | 'content'>) {
+  const shots = content?.looks.length === 8 ? content.looks : lookDefaults;
   const [frame, setFrame] = useState(0);
   const strip = React.useRef<HTMLDivElement>(null);
   const touch = React.useRef<[number, number] | null>(null);
   const shot = shots[frame];
-  const pieces = productsByShot[shot.id].map(slug => catalog.find(p => p.active && p.slug === slug))
+  const pieces = shot.slugs.map(slug => catalog.find(p => p.active && p.slug === slug))
     .filter((p): p is Product => !!p);
   const show = (index: number) => {
     const next = (index + shots.length) % shots.length;
@@ -136,6 +138,7 @@ export function FitGuide({ size, onChoose }: { size?: ApparelSize; onChoose?: (s
 
 export const CourtAndCircleSection: React.FC<CourtAndCircleSectionProps> = ({
   catalog,
+  content,
   onShopProduct,
   vipPromoCode,
   vipDiscountPercent,
@@ -183,7 +186,7 @@ export const CourtAndCircleSection: React.FC<CourtAndCircleSectionProps> = ({
 
   return (
     <>
-      <ShopTheLook catalog={catalog} onShopProduct={onShopProduct} />
+      <ShopTheLook content={content} catalog={catalog} onShopProduct={onShopProduct} />
       <section id="size-chart" className="mx-auto max-w-4xl px-4 py-12 sm:py-16" aria-labelledby="chart-title">
         <h2 id="chart-title" className="font-display text-3xl sm:text-5xl uppercase mb-5">Court fit guide</h2>
         <FitGuide />

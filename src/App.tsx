@@ -51,7 +51,7 @@ function readSavedItems(key: string): (CartItem | WishlistItem)[] {
 
 function StorefrontApp() {
   const [viewMode, setViewMode] = useState<'store' | 'admin'>(() =>
-    window.location.pathname.startsWith('/admin') ? 'admin' : 'store'
+    ['/admin','/admin/'].includes(window.location.pathname) ? 'admin' : 'store'
   );
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -168,7 +168,7 @@ function StorefrontApp() {
     const onPopState = () => {
       setProductPath(window.location.pathname);
       setDetailSize(window.history.state?.size);
-      setViewMode(window.location.pathname.startsWith('/admin') ? 'admin' : 'store');
+      setViewMode(['/admin','/admin/'].includes(window.location.pathname) ? 'admin' : 'store');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -493,13 +493,6 @@ function StorefrontApp() {
             >
               Track Existing Order
             </button>
-            <button
-              type="button"
-              onClick={() => navigateMode('admin')}
-              className="px-5 py-2.5 rounded bg-neutral-900 border border-neutral-700 hover:border-white text-xs font-bold uppercase tracking-wider cursor-pointer"
-            >
-              Staff sign in
-            </button>
           </div>
         </div>
         <TrackOrderModal
@@ -545,6 +538,7 @@ function StorefrontApp() {
 
       <main className="flex-1">
         <HeroSection
+          content={settings.homepage}
           heroTitle={settings.heroTitle}
           heroSubtitle={settings.heroSubtitle}
           categories={Array.from(new Set(activeProducts.map(p => p.category)))}
@@ -688,6 +682,7 @@ function StorefrontApp() {
         </section>
 
         <CourtAndCircleSection
+          content={settings.homepage}
           catalog={activeProducts}
           onShopProduct={openProduct}
           vipPromoCode={settings.vipPromoCode}
@@ -806,13 +801,6 @@ function StorefrontApp() {
             <p className="text-xs font-bold uppercase tracking-wider text-white">
               Saucy Culture
             </p>
-            <button
-              type="button"
-              onClick={() => navigateMode('admin')}
-              className="inline-flex items-center justify-center px-4 py-2 rounded bg-neutral-900 border border-neutral-700 hover:border-[#e0531f] text-xs font-bold uppercase tracking-wider text-white transition-colors cursor-pointer"
-            >
-              Admin Console
-            </button>
             <p className="text-[11px] text-neutral-500">
               © {new Date().getFullYear()} Saucy Culture India. All rights reserved.
             </p>

@@ -1,3 +1,5 @@
+import { homeContent, photoPath, validateSettings, StoreInputError } from '../utils/storeEditor.js';
+import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,7 +23,7 @@ import {
   storeSettingsTable,
 } from '../db/schema.js';
 import {
-  APPAREL_SIZES,
+  APPAREL_SIZES, APPAREL_CATEGORIES,
   type AdminAccess,
   type ApparelCategory,
   type ApparelSize,
@@ -156,242 +158,269 @@ async function ensurePgReady(): Promise<void> {
   if (pgInitPromise) return pgInitPromise;
 
   pgInitPromise = (async () => {
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS products (
-        id TEXT PRIMARY KEY,
-        slug TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL,
-        collection TEXT NOT NULL,
-        price_inr INTEGER NOT NULL,
-        compare_at_inr INTEGER,
-        badge TEXT,
-        spec TEXT NOT NULL,
-        description TEXT NOT NULL,
-        image TEXT NOT NULL,
-        gallery JSONB NOT NULL DEFAULT '[]'::jsonb,
-        stock_by_size JSONB NOT NULL,
-        featured BOOLEAN NOT NULL DEFAULT FALSE,
-        active BOOLEAN NOT NULL DEFAULT TRUE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
+    // Cold serverless workers normally need only one read. Serialize first installation
+    // of new relations so concurrent product and settings requests cannot race on DDL.
+    const installed = await db.execute(sql`
+      SELECT NOT EXISTS (
+        SELECT 1 FROM unnest(ARRAY['products','orders','order_tracking','circle_members','cart_leads',
+          'restock_alerts','push_subscriptions','store_settings','sc_home_content','sc_store_photos',
+          'admins','admin_audit_logs','rate_limits']) AS required(rel)
+        WHERE to_regclass(required.rel) IS NULL
+      ) AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+        AND ((table_name = 'orders' AND column_name IN ('tracking_token','reserved_until'))
+        OR (table_name = 'order_tracking' AND column_name = 'tracking_token'))) = 3 AS ready
     `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS orders (
-        id TEXT PRIMARY KEY,
-        order_number TEXT NOT NULL UNIQUE,
-        tracking_token TEXT NOT NULL DEFAULT '',
-        customer_name TEXT NOT NULL,
-        customer_phone TEXT NOT NULL,
-        shipping_addr TEXT NOT NULL,
-        city TEXT NOT NULL,
-        pincode TEXT NOT NULL,
-        items JSONB NOT NULL,
-        subtotal_inr INTEGER NOT NULL,
-        shipping_inr INTEGER NOT NULL,
-        discount_inr INTEGER NOT NULL DEFAULT 0,
-        promo_code TEXT NOT NULL DEFAULT '',
-        total_inr INTEGER NOT NULL,
-        payment_method TEXT NOT NULL,
-        upi_ref TEXT NOT NULL DEFAULT '',
-        payment_status TEXT NOT NULL,
-        stock_deducted BOOLEAN NOT NULL DEFAULT TRUE,
-        reserved_until TIMESTAMPTZ,
-        courier_name TEXT NOT NULL DEFAULT '',
-        tracking_id TEXT NOT NULL DEFAULT '',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS order_tracking (
-        order_number TEXT PRIMARY KEY,
-        order_id TEXT NOT NULL,
-        tracking_token TEXT NOT NULL DEFAULT '',
-        phone_last_4 TEXT NOT NULL DEFAULT '',
-        customer_first_name TEXT NOT NULL,
-        city TEXT NOT NULL,
-        items_summary JSONB NOT NULL,
-        total_inr INTEGER NOT NULL,
-        payment_method TEXT NOT NULL,
-        payment_status TEXT NOT NULL,
-        courier_name TEXT NOT NULL DEFAULT '',
-        tracking_id TEXT NOT NULL DEFAULT '',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS rate_limits (
-        bucket_key TEXT PRIMARY KEY,
-        count INTEGER NOT NULL DEFAULT 0,
-        reset_at TIMESTAMPTZ NOT NULL
-      )
-    `);
-    // Idempotent column migrations for existing live databases
-    await db.execute(
-      sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
-    );
-    await db.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`);
-    await db.execute(
-      sql`ALTER TABLE order_tracking ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
-    );
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS circle_members (
-        id TEXT PRIMARY KEY,
-        nickname TEXT NOT NULL,
-        whatsapp_phone TEXT NOT NULL UNIQUE,
-        preferred_size TEXT NOT NULL,
-        vip_code TEXT NOT NULL,
-        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS cart_leads (
-        id TEXT PRIMARY KEY,
-        contact TEXT NOT NULL,
-        channel TEXT NOT NULL,
-        items_summary JSONB NOT NULL,
-        cart_total_inr INTEGER NOT NULL,
-        promo_offered TEXT NOT NULL,
-        push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-        status TEXT NOT NULL DEFAULT 'NEW',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS restock_alerts (
-        id TEXT PRIMARY KEY,
-        product_id TEXT NOT NULL,
-        product_name TEXT NOT NULL,
-        size TEXT NOT NULL,
-        contact TEXT NOT NULL,
-        push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-        status TEXT NOT NULL DEFAULT 'WAITING',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS push_subscriptions (
-        id TEXT PRIMARY KEY,
-        endpoint TEXT NOT NULL UNIQUE,
-        p256dh TEXT NOT NULL,
-        auth TEXT NOT NULL,
-        contact TEXT NOT NULL DEFAULT '',
-        topic TEXT NOT NULL DEFAULT 'ALL',
-        product_id TEXT,
-        size TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS store_settings (
-        id TEXT PRIMARY KEY,
-        upi_id TEXT NOT NULL,
-        upi_merchant_name TEXT NOT NULL,
-        free_shipping_threshold_inr INTEGER NOT NULL,
-        shipping_fee_inr INTEGER NOT NULL,
-        vip_promo_code TEXT NOT NULL,
-        vip_discount_percent INTEGER NOT NULL,
-        announcement_text TEXT NOT NULL,
-        hero_title TEXT NOT NULL DEFAULT 'THE NEW HOOP ERA',
-        hero_subtitle TEXT NOT NULL DEFAULT 'BASKETBALL × STREETWEAR · ALL-STAR DROP',
-        maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE,
-        support_whatsapp TEXT NOT NULL,
-        support_email TEXT NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS admins (
-        email TEXT PRIMARY KEY,
-        role TEXT NOT NULL DEFAULT 'ADMIN',
-        added_by TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS admin_audit_logs (
-        id TEXT PRIMARY KEY,
-        seq SERIAL NOT NULL,
-        actor_email TEXT NOT NULL,
-        actor_role TEXT NOT NULL,
-        action TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
-        entity_id TEXT NOT NULL,
-        details_json TEXT NOT NULL,
-        ip_address TEXT NOT NULL,
-        prev_hash TEXT NOT NULL,
-        entry_hash TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )
-    `);
+    if (installed.rows[0]?.ready !== true) {
+      await db.transaction(async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('saucy-store-schema'))`);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY,
+            slug TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            collection TEXT NOT NULL,
+            price_inr INTEGER NOT NULL,
+            compare_at_inr INTEGER,
+            badge TEXT,
+            spec TEXT NOT NULL,
+            description TEXT NOT NULL,
+            image TEXT NOT NULL,
+            gallery JSONB NOT NULL DEFAULT '[]'::jsonb,
+            stock_by_size JSONB NOT NULL,
+            featured BOOLEAN NOT NULL DEFAULT FALSE,
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS orders (
+            id TEXT PRIMARY KEY,
+            order_number TEXT NOT NULL UNIQUE,
+            tracking_token TEXT NOT NULL DEFAULT '',
+            customer_name TEXT NOT NULL,
+            customer_phone TEXT NOT NULL,
+            shipping_addr TEXT NOT NULL,
+            city TEXT NOT NULL,
+            pincode TEXT NOT NULL,
+            items JSONB NOT NULL,
+            subtotal_inr INTEGER NOT NULL,
+            shipping_inr INTEGER NOT NULL,
+            discount_inr INTEGER NOT NULL DEFAULT 0,
+            promo_code TEXT NOT NULL DEFAULT '',
+            total_inr INTEGER NOT NULL,
+            payment_method TEXT NOT NULL,
+            upi_ref TEXT NOT NULL DEFAULT '',
+            payment_status TEXT NOT NULL,
+            stock_deducted BOOLEAN NOT NULL DEFAULT TRUE,
+            reserved_until TIMESTAMPTZ,
+            courier_name TEXT NOT NULL DEFAULT '',
+            tracking_id TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS order_tracking (
+            order_number TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            tracking_token TEXT NOT NULL DEFAULT '',
+            phone_last_4 TEXT NOT NULL DEFAULT '',
+            customer_first_name TEXT NOT NULL,
+            city TEXT NOT NULL,
+            items_summary JSONB NOT NULL,
+            total_inr INTEGER NOT NULL,
+            payment_method TEXT NOT NULL,
+            payment_status TEXT NOT NULL,
+            courier_name TEXT NOT NULL DEFAULT '',
+            tracking_id TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS rate_limits (
+            bucket_key TEXT PRIMARY KEY,
+            count INTEGER NOT NULL DEFAULT 0,
+            reset_at TIMESTAMPTZ NOT NULL
+          )
+        `);
+        // Idempotent column migrations for existing live databases
+        await tx.execute(
+          sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
+        );
+        await tx.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`);
+        await tx.execute(
+          sql`ALTER TABLE order_tracking ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
+        );
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS circle_members (
+            id TEXT PRIMARY KEY,
+            nickname TEXT NOT NULL,
+            whatsapp_phone TEXT NOT NULL UNIQUE,
+            preferred_size TEXT NOT NULL,
+            vip_code TEXT NOT NULL,
+            joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS cart_leads (
+            id TEXT PRIMARY KEY,
+            contact TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            items_summary JSONB NOT NULL,
+            cart_total_inr INTEGER NOT NULL,
+            promo_offered TEXT NOT NULL,
+            push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            status TEXT NOT NULL DEFAULT 'NEW',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS restock_alerts (
+            id TEXT PRIMARY KEY,
+            product_id TEXT NOT NULL,
+            product_name TEXT NOT NULL,
+            size TEXT NOT NULL,
+            contact TEXT NOT NULL,
+            push_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            status TEXT NOT NULL DEFAULT 'WAITING',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id TEXT PRIMARY KEY,
+            endpoint TEXT NOT NULL UNIQUE,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            contact TEXT NOT NULL DEFAULT '',
+            topic TEXT NOT NULL DEFAULT 'ALL',
+            product_id TEXT,
+            size TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS store_settings (
+            id TEXT PRIMARY KEY,
+            upi_id TEXT NOT NULL,
+            upi_merchant_name TEXT NOT NULL,
+            free_shipping_threshold_inr INTEGER NOT NULL,
+            shipping_fee_inr INTEGER NOT NULL,
+            vip_promo_code TEXT NOT NULL,
+            vip_discount_percent INTEGER NOT NULL,
+            announcement_text TEXT NOT NULL,
+            hero_title TEXT NOT NULL DEFAULT 'THE NEW HOOP ERA',
+            hero_subtitle TEXT NOT NULL DEFAULT 'BASKETBALL × STREETWEAR · ALL-STAR DROP',
+            maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE,
+            support_whatsapp TEXT NOT NULL,
+            support_email TEXT NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS sc_home_content (
+            id TEXT PRIMARY KEY, content JSONB NOT NULL
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS sc_store_photos (
+            id TEXT PRIMARY KEY, jpeg BYTEA NOT NULL CHECK (octet_length(jpeg) <= 1048576),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS admins (
+            email TEXT PRIMARY KEY,
+            role TEXT NOT NULL DEFAULT 'ADMIN',
+            added_by TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await tx.execute(sql`
+          CREATE TABLE IF NOT EXISTS admin_audit_logs (
+            id TEXT PRIMARY KEY,
+            seq SERIAL NOT NULL,
+            actor_email TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            details_json TEXT NOT NULL,
+            ip_address TEXT NOT NULL,
+            prev_hash TEXT NOT NULL,
+            entry_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          )
+        `);
 
-    const existingSettings = await db.select().from(storeSettingsTable).limit(1);
-    if (existingSettings.length === 0) {
-      await db
-        .insert(storeSettingsTable)
-        .values({
-          id: 'main',
-          upiId: DEFAULT_STORE_SETTINGS.upiId,
-          upiMerchantName: DEFAULT_STORE_SETTINGS.upiMerchantName,
-          freeShippingThresholdINR: DEFAULT_STORE_SETTINGS.freeShippingThresholdINR,
-          shippingFeeINR: DEFAULT_STORE_SETTINGS.shippingFeeINR,
-          vipPromoCode: DEFAULT_STORE_SETTINGS.vipPromoCode,
-          vipDiscountPercent: DEFAULT_STORE_SETTINGS.vipDiscountPercent,
-          announcementText: DEFAULT_STORE_SETTINGS.announcementText,
-          heroTitle: DEFAULT_STORE_SETTINGS.heroTitle,
-          heroSubtitle: DEFAULT_STORE_SETTINGS.heroSubtitle,
-          maintenanceMode: DEFAULT_STORE_SETTINGS.maintenanceMode,
-          supportWhatsapp: DEFAULT_STORE_SETTINGS.supportWhatsapp,
-          supportEmail: DEFAULT_STORE_SETTINGS.supportEmail,
-        })
-        .onConflictDoNothing();
+        const existingSettings = await tx.select().from(storeSettingsTable).limit(1);
+        if (existingSettings.length === 0) {
+          await tx
+            .insert(storeSettingsTable)
+            .values({
+              id: 'main',
+              upiId: DEFAULT_STORE_SETTINGS.upiId,
+              upiMerchantName: DEFAULT_STORE_SETTINGS.upiMerchantName,
+              freeShippingThresholdINR: DEFAULT_STORE_SETTINGS.freeShippingThresholdINR,
+              shippingFeeINR: DEFAULT_STORE_SETTINGS.shippingFeeINR,
+              vipPromoCode: DEFAULT_STORE_SETTINGS.vipPromoCode,
+              vipDiscountPercent: DEFAULT_STORE_SETTINGS.vipDiscountPercent,
+              announcementText: DEFAULT_STORE_SETTINGS.announcementText,
+              heroTitle: DEFAULT_STORE_SETTINGS.heroTitle,
+              heroSubtitle: DEFAULT_STORE_SETTINGS.heroSubtitle,
+              maintenanceMode: DEFAULT_STORE_SETTINGS.maintenanceMode,
+              supportWhatsapp: DEFAULT_STORE_SETTINGS.supportWhatsapp,
+              supportEmail: DEFAULT_STORE_SETTINGS.supportEmail,
+            })
+            .onConflictDoNothing();
+        }
+
+        const existingOwner = await tx
+          .select()
+          .from(adminsTable)
+          .where(eq(adminsTable.email, OWNER_EMAIL));
+        if (existingOwner.length === 0) {
+          await tx
+            .insert(adminsTable)
+            .values({
+              email: OWNER_EMAIL,
+              role: 'SUPER_ADMIN',
+              addedBy: 'system',
+            })
+            .onConflictDoNothing();
+        }
+
+        const existingProducts = await tx.select({ id: productsTable.id }).from(productsTable).limit(1);
+        if (existingProducts.length === 0) {
+          for (const p of INITIAL_PRODUCTS) {
+            await tx
+              .insert(productsTable)
+              .values({
+                id: p.id,
+                slug: p.slug,
+                name: p.name,
+                category: p.category,
+                collection: p.collection,
+                priceINR: p.priceINR,
+                compareAtINR: p.compareAtINR ?? null,
+                badge: p.badge ?? null,
+                spec: p.spec,
+                description: p.description,
+                image: p.image,
+                gallery: p.gallery,
+                stockBySize: p.stockBySize,
+                featured: p.featured,
+                active: p.active,
+              })
+              .onConflictDoNothing();
+          }
+        }
+      });
     }
-
-    const existingOwner = await db
-      .select()
-      .from(adminsTable)
-      .where(eq(adminsTable.email, OWNER_EMAIL));
-    if (existingOwner.length === 0) {
-      await db
-        .insert(adminsTable)
-        .values({
-          email: OWNER_EMAIL,
-          role: 'SUPER_ADMIN',
-          addedBy: 'system',
-        })
-        .onConflictDoNothing();
-    }
-
-    const existingProducts = await db.select({ id: productsTable.id }).from(productsTable).limit(1);
-    if (existingProducts.length === 0) {
-      for (const p of INITIAL_PRODUCTS) {
-        await db
-          .insert(productsTable)
-          .values({
-            id: p.id,
-            slug: p.slug,
-            name: p.name,
-            category: p.category,
-            collection: p.collection,
-            priceINR: p.priceINR,
-            compareAtINR: p.compareAtINR ?? null,
-            badge: p.badge ?? null,
-            spec: p.spec,
-            description: p.description,
-            image: p.image,
-            gallery: p.gallery,
-            stockBySize: p.stockBySize,
-            featured: p.featured,
-            active: p.active,
-          })
-          .onConflictDoNothing();
-      }
-    }
-
     pgInitialized = true;
   })();
 
@@ -484,6 +513,8 @@ async function appendAuditPg(
   entityId: string,
   details: unknown
 ): Promise<AuditLogEntry> {
+  // Serialize hash-chain heads across simultaneous edits, including photo uploads.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('saucy-audit-chain'))`);
   const [prev] = await tx
     .select({
       seq: adminAuditLogsTable.seq,
@@ -588,7 +619,9 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       .from(storeSettingsTable)
       .where(eq(storeSettingsTable.id, 'main'))
       .limit(1);
-    return rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS;
+    const result = await db.execute(sql`SELECT content FROM sc_home_content WHERE id = 'main'`);
+    const homepage = result.rows[0]?.content as StoreSettings['homepage'];
+    return { ...(rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS), ...(homepage ? { homepage } : {}) };
   }
 
   return readLocalStore().settings;
@@ -831,13 +864,13 @@ export async function placeCustomerOrder(params: {
   assertProductionDatabaseConfigured();
 
   if (!Array.isArray(params?.items) || params.items.length === 0) {
-    throw new Error('Your bag is empty.');
+    throw new StoreInputError('Your bag is empty.');
   }
   if (params.items.length > 30) {
-    throw new Error('Too many cart lines in one order.');
+    throw new StoreInputError('Too many cart lines in one order.');
   }
-  if (params.paymentMethod !== 'COD' && params.paymentMethod !== 'UPI_DIRECT') {
-    throw new Error('Select Cash on Delivery or Direct UPI.');
+  if (!['COD'].includes(params.paymentMethod)) {
+    throw new StoreInputError('Choose Cash on Delivery at checkout.');
   }
   const inputErr = validateCheckoutInput({
     customerName: String(params.customerName ?? ''),
@@ -848,7 +881,7 @@ export async function placeCustomerOrder(params: {
     paymentMethod: params.paymentMethod,
     upiRef: String(params.upiRef ?? ''),
   });
-  if (inputErr) throw new Error(inputErr);
+  if (inputErr) throw new StoreInputError(inputErr);
 
   const uniqueProductIds = Array.from(
     new Set(
@@ -858,15 +891,16 @@ export async function placeCustomerOrder(params: {
     )
   ).sort();
   if (uniqueProductIds.length === 0) {
-    throw new Error('Invalid item in bag.');
+    throw new StoreInputError('Invalid item in bag.');
   }
 
   function verifyQuote(settings: StoreSettings, currentTotal: number) {
+    if (settings.maintenanceMode) throw new StoreInputError('Checkout is temporarily paused. Try again later.');
     if (params.paymentMethod === 'UPI_DIRECT' && !isUpiAvailable(settings.upiId)) {
-      throw new Error('Direct UPI is unavailable. Please choose Cash on Delivery.');
+      throw new StoreInputError('Direct UPI is unavailable. Please choose Cash on Delivery.');
     }
     if (params.totalINR !== undefined && params.totalINR !== currentTotal) {
-      throw new Error('The total has changed. Please review your bag before placing the order.');
+      throw new StoreInputError('The total has changed. Please review your bag before placing the order.');
     }
   }
 
@@ -929,12 +963,12 @@ export async function placeCustomerOrder(params: {
       for (const item of authoritative.items) {
         const stock = updatedStocks.get(item.productId);
         if (!stock) {
-          throw new Error(`Product "${item.name}" is no longer available.`);
+          throw new StoreInputError(`Product "${item.name}" is no longer available.`);
         }
         const currentQty = Math.max(0, stock[item.size] ?? 0);
         const nextQty = currentQty - item.qty;
         if (nextQty < 0) {
-          throw new Error(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
+          throw new StoreInputError(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
         }
         stock[item.size] = nextQty;
       }
@@ -1014,12 +1048,12 @@ export async function placeCustomerOrder(params: {
   for (const item of authoritative.items) {
     const prod = store.products.find((p) => p.id === item.productId);
     if (!prod) {
-      throw new Error(`Product "${item.name}" is no longer available.`);
+      throw new StoreInputError(`Product "${item.name}" is no longer available.`);
     }
     const currentQty = Math.max(0, prod.stockBySize[item.size] ?? 0);
     const nextQty = currentQty - item.qty;
     if (nextQty < 0) {
-      throw new Error(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
+      throw new StoreInputError(`Only ${currentQty} unit(s) left for ${item.name} (${item.size}).`);
     }
     prod.stockBySize[item.size] = nextQty;
     prod.updatedAt = nowIso;
@@ -1161,10 +1195,10 @@ export async function joinOurCircle(params: {
   const cleanName = String(params?.nickname ?? '').trim();
   const cleanPhone = String(params?.whatsappPhone ?? '').trim();
   if (cleanName.length < 2) {
-    throw new Error('Enter your court nickname (at least 2 characters).');
+    throw new StoreInputError('Enter your court nickname (at least 2 characters).');
   }
   if (!/^[6-9][0-9]{9}$/.test(cleanPhone)) {
-    throw new Error('Enter a valid 10-digit Indian WhatsApp number.');
+    throw new StoreInputError('Enter a valid 10-digit Indian WhatsApp number.');
   }
   const memberId = `wa_${cleanPhone}`;
   const vipCode = (await getStoreSettings()).vipPromoCode.trim().toUpperCase();
@@ -1209,10 +1243,10 @@ export async function saveCartLead(params: {
 }): Promise<string> {
   const validated = validateLeadContact(String(params?.contact ?? ''));
   if (!validated.valid) {
-    throw new Error(validated.error);
+    throw new StoreInputError(validated.error);
   }
   if (!Array.isArray(params.itemsSummary) || params.itemsSummary.length === 0) {
-    throw new Error('Cart summary cannot be empty.');
+    throw new StoreInputError('Cart summary cannot be empty.');
   }
   const leadId = `lead_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1257,7 +1291,7 @@ export async function saveRestockAlert(params: {
 }): Promise<string> {
   const validated = validateLeadContact(String(params?.contact ?? ''));
   if (!validated.valid) {
-    throw new Error(validated.error);
+    throw new StoreInputError(validated.error);
   }
   const alertId = `restock_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1299,7 +1333,7 @@ export async function savePushSubscription(input: PushSubscriptionInput): Promis
   const p256dh = String(input?.keys?.p256dh ?? '').trim();
   const auth = String(input?.keys?.auth ?? '').trim();
   if (!/^[A-Za-z0-9\-_=]{20,200}$/.test(p256dh) || !/^[A-Za-z0-9\-_=]{10,100}$/.test(auth)) {
-    throw new Error('Invalid push subscription encryption keys.');
+    throw new StoreInputError('Invalid push subscription encryption keys.');
   }
   const subId = `psub_${Buffer.from(endpoint).toString('base64url').slice(-18)}`;
   const nowIso = new Date().toISOString();
@@ -1456,6 +1490,7 @@ export async function listAdminDashboardData() {
 
 export async function saveProductAdmin(
   input: {
+    updatedAt?: unknown;
     id?: string;
     name: string;
     category: ApparelCategory;
@@ -1475,9 +1510,14 @@ export async function saveProductAdmin(
   actor: ActorContext
 ): Promise<{ product: Product; restockedSizes: ApparelSize[] }> {
   const cleanName = input.name.trim().slice(0, 100);
-  if (cleanName.length < 2) throw new Error('Product name must be at least 2 characters.');
+  if (cleanName.length < 2) throw new StoreInputError('Product name must be at least 2 characters.');
 
-  const safePrice = Math.min(500000, Math.max(1, Math.round(input.priceINR)));
+  if (!APPAREL_CATEGORIES.includes(input.category) || !Number.isSafeInteger(input.priceINR) || input.priceINR < 1 || input.priceINR > 500000 ||
+      typeof input.active !== 'boolean' || typeof input.featured !== 'boolean' ||
+      !APPAREL_SIZES.every(size => Number.isSafeInteger(input.stockBySize?.[size]) && input.stockBySize[size] >= 0 && input.stockBySize[size] <= 100000)) {
+    throw new StoreInputError('Check the category, price and each size quantity.');
+  }
+  const safePrice = input.priceINR;
   const slugBase = slugifyProductName(cleanName).slice(0, 70);
   const safeSlug = slugBase.length >= 2 ? slugBase : `${slugBase || 'sc'}-drop`;
   const productId =
@@ -1501,15 +1541,9 @@ export async function saveProductAdmin(
       : undefined;
 
   const badge = input.badge?.trim() ? input.badge.trim().slice(0, 30) : undefined;
-  const gallery = (input.gallery ?? [])
-    .map((g) => g.trim())
-    .filter((g) => g.length > 0 && g.length <= 2000 && !g.startsWith('data:'))
-    .slice(0, 8);
-
-  const cleanImage = input.image.trim().slice(0, 2000);
-  if (!cleanImage || cleanImage.startsWith('data:')) {
-    throw new Error('Provide a valid Cloudinary URL, image URL, or library asset path.');
-  }
+  if (!Array.isArray(input.gallery) || input.gallery.length > 8) throw new StoreInputError('Use up to eight gallery photos.');
+  const gallery = [...new Set(input.gallery.map(photoPath))];
+  const cleanImage = photoPath(input.image);
 
   const nowIso = new Date().toISOString();
 
@@ -1521,8 +1555,19 @@ export async function saveProductAdmin(
         .select()
         .from(productsTable)
         .where(eq(productsTable.id, productId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
+      if (existing && !isNew && input.updatedAt !== existing.updatedAt.toISOString()) {
+        throw new StoreInputError('This item or its stock changed. Refresh and reopen the item before saving.');
+      }
+      if (isNew && existing) throw new StoreInputError('This product already exists. Refresh the catalogue.');
+      if (!isNew && !existing) throw new StoreInputError('This product is no longer available. Refresh the catalogue.');
+      if (isNew) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${safeSlug}))`);
+        const matches = await tx.select({ id: productsTable.id }).from(productsTable).where(eq(productsTable.slug, safeSlug)).limit(1);
+        if (matches.length) throw new StoreInputError('A product already uses this address. Choose a more specific name.');
+      }
       const restockedSizes: ApparelSize[] = [];
       if (existing) {
         for (const sz of APPAREL_SIZES) {
@@ -1536,7 +1581,7 @@ export async function saveProductAdmin(
         await tx
           .update(productsTable)
           .set({
-            slug: safeSlug,
+            slug: existing.slug,
             name: cleanName,
             category: input.category,
             collection: (input.collection.trim() || 'All-Star Drop').slice(0, 60),
@@ -1603,9 +1648,13 @@ export async function saveProductAdmin(
     }
   }
 
+  if (isNew && store.products.some(p => p.slug === safeSlug || p.id === productId)) throw new StoreInputError('This product already exists.');
+  if (!isNew && (idx < 0 || store.products[idx].updatedAt !== input.updatedAt)) {
+    throw new StoreInputError('Refresh and reopen the item before saving.');
+  }
   const savedProduct: Product = {
     id: productId,
-    slug: safeSlug,
+    slug: idx >= 0 ? store.products[idx].slug : safeSlug,
     name: cleanName,
     category: input.category,
     collection: (input.collection.trim() || 'All-Star Drop').slice(0, 60),
@@ -1708,7 +1757,7 @@ export async function updateOrderStatusAdmin(
   ];
 
   if (!VALID_ORDER_STATUSES.includes(nextStatus)) {
-    throw new Error('Invalid order status.');
+    throw new StoreInputError('Invalid order status.');
   }
 
   if (hasDatabaseUrl()) {
@@ -1721,7 +1770,7 @@ export async function updateOrderStatusAdmin(
         .where(eq(ordersTable.id, orderId))
         .for('update')
         .limit(1);
-      if (!order) throw new Error('Order not found.');
+      if (!order) throw new StoreInputError('Order not found.');
 
       const shouldDeduct = !order.stockDeducted && ACTIVE_FULFILLMENT_STATUSES.includes(nextStatus);
       const shouldRestore = order.stockDeducted && nextStatus === 'CANCELLED';
@@ -1746,13 +1795,13 @@ export async function updateOrderStatusAdmin(
           const map = grouped.get(item.productId);
           if (!map) {
             if (shouldDeduct) {
-              throw new Error(`Product "${item.name}" no longer exists to re-reserve stock.`);
+              throw new StoreInputError(`Product "${item.name}" no longer exists to re-reserve stock.`);
             }
             continue;
           }
           const nextQty = (map[item.size] ?? 0) + deltaSign * item.qty;
           if (shouldDeduct && nextQty < 0) {
-            throw new Error(
+            throw new StoreInputError(
               `Insufficient stock (${map[item.size] ?? 0} left) for ${item.name} (${item.size}).`
             );
           }
@@ -1827,7 +1876,7 @@ export async function updateOrderStatusAdmin(
 
   const store = readLocalStore();
   const order = store.orders.find((o) => o.id === orderId);
-  if (!order) throw new Error('Order not found.');
+  if (!order) throw new StoreInputError('Order not found.');
 
   const prevStatus = order.paymentStatus;
   const shouldDeduct = !order.stockDeducted && ACTIVE_FULFILLMENT_STATUSES.includes(nextStatus);
@@ -1847,7 +1896,7 @@ export async function updateOrderStatusAdmin(
         const prod = store.products.find((p) => p.id === pid);
         const avail = prod ? Math.max(0, prod.stockBySize[sz] ?? 0) : 0;
         if (!prod || avail < need) {
-          throw new Error(`Insufficient stock (${avail} left) for ${pid} (${sz}).`);
+          throw new StoreInputError(`Insufficient stock (${avail} left) for ${pid} (${sz}).`);
         }
       }
     }
@@ -1894,10 +1943,12 @@ export async function updateOrderStatusAdmin(
 }
 
 export async function updateStoreSettingsAdmin(
-  settings: Omit<StoreSettings, 'updatedAt'>,
+  settings: StoreSettings,
   actor: ActorContext
 ): Promise<StoreSettings> {
+  validateSettings(settings);
   const clean: StoreSettings = {
+    ...(settings.homepage ? { homepage: homeContent(settings.homepage) } : {}),
     upiId: settings.upiId.trim(),
     upiMerchantName: settings.upiMerchantName.trim(),
     freeShippingThresholdINR: Math.max(0, Math.round(settings.freeShippingThresholdINR)),
@@ -1919,6 +1970,15 @@ export async function updateStoreSettingsAdmin(
     await ensurePgReady();
     const db = getDb()!;
     return db.transaction(async (tx) => {
+      const lock = await tx.execute(sql`SELECT updated_at FROM store_settings WHERE id = 'main' FOR UPDATE`);
+      const last = lock.rows[0]?.updated_at;
+      if (last && settings.updatedAt !== new Date(String(last instanceof Date ? last.toISOString() : last)).toISOString()) {
+        throw new StoreInputError('Settings were changed elsewhere. Refresh before publishing your changes.');
+      }
+      if (clean.homepage) {
+        await tx.execute(sql`INSERT INTO sc_home_content (id, content) VALUES ('main', ${JSON.stringify(clean.homepage)}::jsonb)
+          ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content`);
+      }
       await tx
         .insert(storeSettingsTable)
         .values({
@@ -1951,7 +2011,7 @@ export async function updateStoreSettingsAdmin(
             maintenanceMode: clean.maintenanceMode,
             supportWhatsapp: clean.supportWhatsapp,
             supportEmail: clean.supportEmail,
-            updatedAt: new Date(),
+            updatedAt: new Date(clean.updatedAt as string),
           },
         });
 
@@ -1968,12 +2028,12 @@ export async function updateStoreSettingsAdmin(
 }
 
 export async function addAdminEmail(email: string, actor: ActorContext): Promise<void> {
-  if (actor.role !== 'OWNER' && actor.email !== OWNER_EMAIL) {
-    throw new Error('Only the Store Owner can add admin team members.');
+  if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
+    throw new StoreInputError('Only the Store Owner can add admin team members.');
   }
   const cleanEmail = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error('Enter a valid Google email address.');
+    throw new StoreInputError('Enter a valid Google email address.');
   }
 
   if (hasDatabaseUrl()) {
@@ -2009,10 +2069,10 @@ export async function addAdminEmail(email: string, actor: ActorContext): Promise
 export async function removeAdminEmail(email: string, actor: ActorContext): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
   if (cleanEmail === OWNER_EMAIL) {
-    throw new Error('Owner access cannot be removed.');
+    throw new StoreInputError('Owner access cannot be removed.');
   }
-  if (actor.role !== 'OWNER' && actor.email !== OWNER_EMAIL) {
-    throw new Error('Only the Store Owner can revoke admin team members.');
+  if (actor.role !== 'OWNER' || actor.email !== OWNER_EMAIL) {
+    throw new StoreInputError('Only the Store Owner can revoke admin team members.');
   }
 
   if (hasDatabaseUrl()) {
@@ -2137,13 +2197,14 @@ export async function pruneAuditLogsOwnerOnly(
   mode: 'CLEAR_ALL' | 'KEEP_RECENT'
 ): Promise<{ deletedCount: number }> {
   if (!canManageAuditLogs(actor.email)) {
-    throw new Error('Forbidden: Only the Store Owner can modify or clear audit logs.');
+    throw new StoreInputError('Forbidden: Only the Store Owner can modify or clear audit logs.');
   }
 
   if (hasDatabaseUrl()) {
     await ensurePgReady();
     const db = getDb()!;
     return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('saucy-audit-chain'))`);
       const existing = await tx
         .select()
         .from(adminAuditLogsTable)
@@ -2201,4 +2262,27 @@ export async function pruneAuditLogsOwnerOnly(
   });
   writeLocalStore(store);
   return { deletedCount };
+}
+
+// Content-addressed media survives deployments. Only the authenticated upload route can write.
+export async function storePhoto(bytes: Buffer, actor: ActorContext): Promise<string> {
+  const id = createHash('sha256').update(bytes).digest('hex');
+  const db = getDb();
+  if (!db) throw new StoreInputError('Connect the store database before uploading files.');
+  await ensurePgReady();
+  await db.transaction(async tx => {
+    const result = await tx.execute(sql`INSERT INTO sc_store_photos (id, jpeg)
+      VALUES (${id}, decode(${bytes.toString('base64')}, 'base64')) ON CONFLICT (id) DO NOTHING RETURNING id`);
+    if (result.rows.length) await appendAuditPg(tx, actor, 'PHOTO_UPLOAD', 'photo', id, { bytes: bytes.length });
+  });
+  return '/media/' + id + '.jpg';
+}
+export async function readPhoto(file: string): Promise<Buffer | undefined> {
+  if (!/^[a-f0-9]{64}\.jpg$/.test(file)) return undefined;
+  const db = getDb();
+  if (!db) return undefined;
+  await ensurePgReady();
+  const result = await db.execute(sql`SELECT jpeg FROM sc_store_photos WHERE id = ${file.slice(0,64)}`);
+  const photo = result.rows[0]?.jpeg;
+  return Buffer.isBuffer(photo) ? photo : undefined;
 }

@@ -286,7 +286,11 @@ export function buildOrdersCsv(orders: Order[]): string {
     'TrackingID',
     'Items',
   ];
-  const escapeCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+  const escapeCell = (val: string | number) => {
+    const raw = String(val);
+    const value = typeof val === 'string' && /^[\s\u0000-\u001f]*[=+@-]/.test(raw) ? "'" + raw : raw;
+    return '"' + value.replace(/"/g, '""') + '"';
+  };
   const rows = orders.map((o) =>
     [
       o.orderNumber,

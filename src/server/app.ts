@@ -1,3 +1,5 @@
+import { decodeStorePhoto, StoreInputError } from '../utils/storeEditor.js';
+import { readPhoto, storePhoto } from './repository.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -50,6 +52,11 @@ async function requireAdmin(req: AdminRequest, res: Response, next: NextFunction
       res.status(403).json({ error: 'Account is not authorized for Saucy Culture Admin.' });
       return;
     }
+    const ownerOnly = ['team', 'audit-logs'].includes(req.path.toLowerCase().split('/')[1]) && req.method !== 'GET';
+    if (ownerOnly && (role !== 'OWNER' || !isOwnerEmail(identity.email))) {
+      res.status(403).json({ error: 'Store owner access required.' });
+      return;
+    }
     req.adminActor = {
       email: identity.email,
       role,
@@ -58,7 +65,7 @@ async function requireAdmin(req: AdminRequest, res: Response, next: NextFunction
     next();
   } catch (err) {
     res.status(401).json({
-      error: err instanceof Error ? err.message : 'Unauthorized admin request.',
+      error: 'Sign in again with an authorized Google account.',
     });
   }
 }
@@ -68,49 +75,44 @@ export function createApiApp() {
 
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  app.disable('x-powered-by');
   app.use('/api', rateLimitMiddleware(RATE_LIMITS.globalApi));
+  app.use(['/api/admin', '/api/track', '/api/orders'], (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+  // Authenticate the entire namespace before reading potentially large request bodies.
+  app.use('/api/admin', requireAdmin);
+  app.post('/api/admin/photos', rateLimitMiddleware({ name: 'admin_photos', windowMs: 60000, maxRequests: 25 }),
+    express.json({ limit: '1450kb' }), async (req: AdminRequest, res) => {
+      try {
+        const url = await storePhoto(decodeStorePhoto(req.body?.jpeg), req.adminActor!);
+        res.status(201).json({ url });
+      } catch (err) {
+        res.status(err instanceof StoreInputError ? 400 : 503).json({
+          error: err instanceof StoreInputError ? err.message : 'Photo upload unavailable. Try again later.',
+        });
+      }
+    });
+  app.use(express.json({ limit: '64kb' }));
+  app.get('/media/:file', async (req, res, next) => {
+    try {
+      const photo = await readPhoto(String(req.params.file));
+      if (!photo) { res.sendStatus(404); return; }
+      res.set('Cache-Control', 'public, max-age=31536000, immutable')
+        .set('X-Content-Type-Options', 'nosniff').type('image/jpeg').send(photo);
+    } catch (err) { next(err); }
+  });
 
   app.get('/api/health', async (_req, res) => {
     try {
       const dbStatus = await verifyDatabaseConnectionAndSchema();
-      if (isProductionRuntime() && dbStatus.mode !== 'postgres') {
-        res.status(503).json({
-          ok: false,
-          storage: dbStatus.mode,
-          error: 'Production runtime requires PostgreSQL.',
-        });
-        return;
-      }
-
-      const push = getWebPushStatus();
-      res.json({
-        ok: true,
-        storage: dbStatus.mode,
-        dbConnected: dbStatus.connected,
-        webPushConfigured: push.configured,
-        cloudinaryConfigured: Boolean(
-          process.env.CLOUDINARY_CLOUD_NAME &&
-            process.env.CLOUDINARY_API_KEY &&
-            process.env.CLOUDINARY_API_SECRET
-        ),
-      });
-    } catch (err) {
-      res.status(503).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Database health check failed.',
-      });
+      const ok = !isProductionRuntime() || (dbStatus.mode === 'postgres' && dbStatus.connected);
+      res.status(ok ? 200 : 503).json({ ok });
+    } catch {
+      res.status(503).json({ ok: false });
     }
   });
-
-  // Public documents always use the configured storefront origin, never the request host.
-  const origin = 'https://www.saucyculture.in';
-  const productUrl = (slug: string) => origin + '/products/' + encodeURIComponent(slug);
-  const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-  const notFound = '<!doctype html><html lang="en-IN"><title>Style unavailable | Saucy Culture</title><body><h1>This style is unavailable</h1><a href="/">Shop the current collection</a></body></html>';
-  const unavailable = (res: Response) => res.status(503).set('Retry-After','120').set('Cache-Control', 'no-store')
-    .type('html').send('<!doctype html><html lang="en-IN"><title>Saucy Culture</title><body><p>The collection is temporarily unavailable. Please try again shortly.</p><a href="/">Visit the shop</a></body></html>');
 
   app.get('/robots.txt', (_req, res) => {
     res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/admin/\nDisallow: /api/track\n\nSitemap: ' + origin + '/sitemap.xml\n');
@@ -193,7 +195,7 @@ export function createApiApp() {
       if (!html.includes(meta) || !html.includes(intro)) throw new Error('Missing product template');
       return res.type('html').set('Cache-Control', 'public, max-age=0, s-maxage=30').send(html);
     } catch (err) {
-      console.error('Product rendering failed', err instanceof Error ? err.message : 'Unknown error');
+      console.error('Product rendering failed');
       return unavailable(res);
     }
   });
@@ -204,16 +206,16 @@ export function createApiApp() {
       const products = await listProducts(false);
       res.json({ products });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load products.' });
+      res.status(500).json({ error: err instanceof StoreInputError ? err.message : 'Failed to load products.' });
     }
   });
 
   app.get('/api/settings', async (_req, res) => {
     try {
       const settings = await getStoreSettings();
-      res.json({ settings });
+      res.json({ settings: { ...settings, upiId: '', upiMerchantName: '' } });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load settings.' });
+      res.status(500).json({ error: err instanceof StoreInputError ? err.message : 'Failed to load settings.' });
     }
   });
 
@@ -226,7 +228,7 @@ export function createApiApp() {
       const result = await placeCustomerOrder(req.body);
       res.status(201).json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to place order.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Unable to place order.' });
     }
   });
 
@@ -254,7 +256,7 @@ export function createApiApp() {
       const result = await joinOurCircle(req.body);
       res.status(201).json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to join Our Circle.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Unable to join Our Circle.' });
     }
   });
 
@@ -267,7 +269,7 @@ export function createApiApp() {
       const leadId = await saveCartLead(req.body);
       res.status(201).json({ leadId });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save lead.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Unable to save lead.' });
     }
   });
 
@@ -283,7 +285,7 @@ export function createApiApp() {
         const alertId = await saveRestockAlert(req.body);
         res.status(201).json({ alertId });
       } catch (err) {
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save alert.' });
+        res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Unable to save alert.' });
       }
     }
   );
@@ -304,13 +306,13 @@ export function createApiApp() {
       } catch (err) {
         res
           .status(400)
-          .json({ error: err instanceof Error ? err.message : 'Failed to save push subscription.' });
+          .json({ error: err instanceof StoreInputError ? err.message : 'Failed to save push subscription.' });
       }
     }
   );
 
   // Protected Admin Endpoints
-  app.get('/api/admin/me', requireAdmin, async (req: AdminRequest, res) => {
+  app.get('/api/admin/me', async (req: AdminRequest, res) => {
     const storage = await getStorageInfo();
     res.json({
       email: req.adminActor!.email,
@@ -320,7 +322,7 @@ export function createApiApp() {
     });
   });
 
-  app.get('/api/admin/dashboard', requireAdmin, async (req: AdminRequest, res) => {
+  app.get('/api/admin/dashboard', async (req: AdminRequest, res) => {
     try {
       const [products, settings, dashboard, storage] = await Promise.all([
         listProducts(true),
@@ -343,31 +345,31 @@ export function createApiApp() {
         ),
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load admin console.' });
+      res.status(500).json({ error: err instanceof StoreInputError ? err.message : 'Failed to load admin console.' });
     }
   });
 
-  app.post('/api/admin/sync-catalog', requireAdmin, async (req: AdminRequest, res) => {
+  app.post('/api/admin/sync-catalog', async (req: AdminRequest, res) => {
     try {
       const result = await seedDefaultCatalog(req.adminActor!);
       res.json(result);
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Sync failed.' });
+      res.status(500).json({ error: err instanceof StoreInputError ? err.message : 'Sync failed.' });
     }
   });
 
-  app.post('/api/admin/orders/release-expired', requireAdmin, async (req: AdminRequest, res) => {
+  app.post('/api/admin/orders/release-expired', async (req: AdminRequest, res) => {
     try {
       const result = await releaseExpiredReservations(req.adminActor!);
       res.json(result);
     } catch (err) {
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to release expired holds.',
+        error: err instanceof StoreInputError ? err.message : 'Failed to release expired holds.',
       });
     }
   });
 
-  app.post('/api/admin/products', requireAdmin, async (req: AdminRequest, res) => {
+  app.post('/api/admin/products', async (req: AdminRequest, res) => {
     try {
       const isNew = Boolean(req.body?.isNew);
       const { product, restockedSizes } = await saveProductAdmin(req.body, isNew, req.adminActor!);
@@ -402,20 +404,20 @@ export function createApiApp() {
 
       res.json({ product, restockedSizes, pushDispatch });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save product.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Unable to save product.' });
     }
   });
 
-  app.delete('/api/admin/products/:id', requireAdmin, async (req: AdminRequest, res) => {
+  app.delete('/api/admin/products/:id', async (req: AdminRequest, res) => {
     try {
       await deleteProductAdmin(String(req.params.id), req.adminActor!);
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Delete failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Delete failed.' });
     }
   });
 
-  app.patch('/api/admin/orders/:id', requireAdmin, async (req: AdminRequest, res) => {
+  app.patch('/api/admin/orders/:id', async (req: AdminRequest, res) => {
     try {
       const updated = await updateOrderStatusAdmin(
         {
@@ -428,39 +430,39 @@ export function createApiApp() {
       );
       res.json({ order: updated });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Order update failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Order update failed.' });
     }
   });
 
-  app.put('/api/admin/settings', requireAdmin, async (req: AdminRequest, res) => {
+  app.put('/api/admin/settings', async (req: AdminRequest, res) => {
     try {
       const settings = await updateStoreSettingsAdmin(req.body, req.adminActor!);
       res.json({ settings });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Settings update failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Settings update failed.' });
     }
   });
 
-  app.post('/api/admin/team', requireAdmin, async (req: AdminRequest, res) => {
+  app.post('/api/admin/team', async (req: AdminRequest, res) => {
     try {
       await addAdminEmail(String(req.body?.email ?? ''), req.adminActor!);
       res.status(201).json({ ok: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to add admin.';
+      const msg = err instanceof StoreInputError ? err.message : 'Failed to add admin.';
       res.status(msg.includes('Owner') ? 403 : 400).json({ error: msg });
     }
   });
 
-  app.delete('/api/admin/team/:email', requireAdmin, async (req: AdminRequest, res) => {
+  app.delete('/api/admin/team/:email', async (req: AdminRequest, res) => {
     try {
       await removeAdminEmail(decodeURIComponent(String(req.params.email)), req.adminActor!);
       res.json({ ok: true });
     } catch (err) {
-      res.status(403).json({ error: err instanceof Error ? err.message : 'Failed to remove admin.' });
+      res.status(403).json({ error: err instanceof StoreInputError ? err.message : 'Failed to remove admin.' });
     }
   });
 
-  app.patch('/api/admin/leads/:id', requireAdmin, async (req: AdminRequest, res) => {
+  app.patch('/api/admin/leads/:id', async (req: AdminRequest, res) => {
     try {
       await updateCartLeadStatusAdmin(
         String(req.params.id),
@@ -469,11 +471,11 @@ export function createApiApp() {
       );
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Update failed.' });
     }
   });
 
-  app.patch('/api/admin/restock-alerts/:id', requireAdmin, async (req: AdminRequest, res) => {
+  app.patch('/api/admin/restock-alerts/:id', async (req: AdminRequest, res) => {
     try {
       await updateRestockAlertStatusAdmin(
         String(req.params.id),
@@ -482,12 +484,12 @@ export function createApiApp() {
       );
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Update failed.' });
     }
   });
 
   // Cloudinary Direct Image Upload Signature
-  app.post('/api/admin/cloudinary-signature', requireAdmin, (_req: AdminRequest, res) => {
+  app.post('/api/admin/cloudinary-signature', (_req: AdminRequest, res) => {
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim() || '';
     const apiKey = process.env.CLOUDINARY_API_KEY?.trim() || '';
     const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim() || '';
@@ -517,7 +519,7 @@ export function createApiApp() {
   });
 
   // Background Browser Web Push Blast
-  app.post('/api/admin/push/blast', requireAdmin, async (req: AdminRequest, res) => {
+  app.post('/api/admin/push/blast', async (req: AdminRequest, res) => {
     try {
       const topic = (req.body?.topic as 'CART_ABANDON' | 'RESTOCK' | 'ALL') || 'ALL';
       const title = String(req.body?.title || 'SAUCY CULTURE DROP ALERT').slice(0, 90);
@@ -541,27 +543,27 @@ export function createApiApp() {
 
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Push blast failed.' });
+      res.status(400).json({ error: err instanceof StoreInputError ? err.message : 'Push blast failed.' });
     }
   });
 
   // Tamper-Evident Audit Log Endpoints
-  app.get('/api/admin/audit-logs', requireAdmin, async (_req: AdminRequest, res) => {
+  app.get('/api/admin/audit-logs', async (_req: AdminRequest, res) => {
     try {
       const data = await getAuditLogsWithVerification();
       res.json(data);
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to read audit logs.' });
+      res.status(500).json({ error: err instanceof StoreInputError ? err.message : 'Unable to read audit logs.' });
     }
   });
 
-  app.delete('/api/admin/audit-logs', requireAdmin, async (req: AdminRequest, res) => {
+  app.delete('/api/admin/audit-logs', async (req: AdminRequest, res) => {
     try {
       const mode = req.query.mode === 'CLEAR_ALL' ? 'CLEAR_ALL' : 'KEEP_RECENT';
       const result = await pruneAuditLogsOwnerOnly(req.adminActor!, mode);
       res.json(result);
     } catch (err) {
-      res.status(403).json({ error: err instanceof Error ? err.message : 'Forbidden.' });
+      res.status(403).json({ error: err instanceof StoreInputError ? err.message : 'Forbidden.' });
     }
   });
 

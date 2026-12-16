@@ -41,11 +41,20 @@ export function getDb() {
       url.includes('supabase.co') ||
       isProductionRuntime();
 
+    // pg connection-string SSL parameters take precedence over the explicit TLS object.
+    // Supply a private provider CA through server config when the system trust store lacks it.
+    const target = new URL(url);
+    if (needsSsl) {
+      for (const key of ['ssl', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'uselibpqcompat']) {
+        target.searchParams.delete(key);
+      }
+    }
+    const ca = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
     poolInstance = new Pool({
-      connectionString: url,
+      connectionString: needsSsl ? target.toString() : url,
       max: 10,
       connectionTimeoutMillis: 8000,
-      ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+      ssl: needsSsl ? { rejectUnauthorized: true, ...(ca ? { ca } : {}) } : undefined,
     });
     poolInstance.on('error', (error) => {
       console.error('Idle PostgreSQL connection lost', error.message);
