@@ -1,9 +1,19 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { HERO_NIGHT_COURT_IMG } from '../data/catalog';
-import type { ApparelCategory } from '../types/store';
+import type { ApparelCategory, HomeContent } from '../types/store';
+
+export const campaignDefaults = [
+  { title: 'The New Hoop Era', caption: 'Basketball × Streetwear · All-Star Drop',
+    photo: HERO_NIGHT_COURT_IMG, alt: 'Streetball crew under the court lights', enabled: true },
+  { title: 'After Hours', caption: 'Sauce Archive · Heavyweight hoodies',
+    photo: '/assets/aistudio/70995_ef6c6085.jpg', alt: 'Back graphic on the black Sauce Flame hoodie', enabled: true },
+  { title: 'City Courts', caption: 'Court Essentials · Oversized tees',
+    photo: '/assets/aistudio/71004_cbbfeda8.jpg', alt: 'Saucy Culture crest tees in New Delhi', enabled: true },
+];
 
 interface HeroSectionProps {
+  content?: HomeContent;
   heroTitle?: string;
   heroSubtitle?: string;
   onShopDrop: (category?: ApparelCategory) => void;
@@ -13,23 +23,15 @@ interface HeroSectionProps {
 
 type Story = { category?: ApparelCategory; title: string; caption: string; photo: string; alt: string };
 
-export function HeroSection({ heroTitle, heroSubtitle, onShopDrop, onExploreCourt, categories = [] }: HeroSectionProps) {
+export function HeroSection({ content, heroTitle, heroSubtitle, onShopDrop, onExploreCourt, categories = [] }: HeroSectionProps) {
   const [index, setIndex] = useState(0);
   const start = useRef<{ id: number; x: number; y: number } | null>(null);
   const [offset, setOffset] = useState(0);
-  const stories: Story[] = [{
-    title: heroTitle?.trim() || 'The New Hoop Era',
-    caption: heroSubtitle?.trim() || 'Basketball × Streetwear · All-Star Drop',
-    photo: HERO_NIGHT_COURT_IMG, alt: 'Streetball crew under the court lights',
-  }];
-  if (categories.includes('Hoodies')) stories.push({
-    category: 'Hoodies', title: 'After Hours', caption: 'Sauce Archive · Heavyweight hoodies',
-    photo: '/assets/aistudio/70995_ef6c6085.jpg', alt: 'Back graphic on the black Sauce Flame hoodie',
-  });
-  if (categories.includes('Tees')) stories.push({
-    category: 'Tees', title: 'City Courts', caption: 'Court Essentials · Oversized tees',
-    photo: '/assets/aistudio/71004_cbbfeda8.jpg', alt: 'Saucy Culture crest tees in New Delhi',
-  });
+  const slides = content?.banners.length === 3 ? content.banners : campaignDefaults;
+  const stories: Story[] = [{ ...slides[0], title: heroTitle?.trim() || slides[0].title,
+    caption: heroSubtitle?.trim() || slides[0].caption }];
+  if (slides[1].enabled && categories.includes('Hoodies')) stories.push({ ...slides[1], category: 'Hoodies' });
+  if (slides[2].enabled && categories.includes('Tees')) stories.push({ ...slides[2], category: 'Tees' });
   const current = index % stories.length;
   const story = stories[current];
   const step = (change: number) => setIndex((current + change + stories.length) % stories.length);
