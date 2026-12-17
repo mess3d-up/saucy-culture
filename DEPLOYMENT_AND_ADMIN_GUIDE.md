@@ -2,9 +2,9 @@
 
 ## Open the private dashboard
 
-Bookmark [Store admin](https://www.saucyculture.in/admin). Sign in with the Google account already approved by the owner. The public shop has no staff link. Knowing this address grants no store access.
+Bookmark [Store admin](https://www.saucyculture.in/admin). Sign in as **owner** with the private store password. Approved staff use their individual email and password. The public shop has no staff link. Knowing this address grants no store access.
 
-Use an individual account with Google 2-Step Verification. When you finish, sign out. The dashboard checks access when the tab regains focus, periodically and on each admin request. The browser signs out after 30 minutes of inactivity. Sign in again after eight hours. Unpublished changes are kept in memory and can be lost on a refresh, exit or session timeout.
+Use a password manager and a unique randomly generated password. When you finish, sign out. The dashboard checks access when the tab regains focus, periodically and on each admin request. The browser signs out after 30 minutes of inactivity. Sign in again after eight hours. Unpublished changes are kept in memory and can be lost on a refresh, exit or session timeout.
 
 ## Change the homepage
 
@@ -25,7 +25,7 @@ Use an individual account with Google 2-Step Verification. When you finish, sign
 
 ## Team and activity history
 
-Only the existing store owner can grant or remove team access in **Storefront & Team**. Confirm the exact Google email with its owner first. A staff admin can edit merchandise and storefront settings, manage orders, view customer details, access exports and manage campaigns. There is no photo-only staff role. Remove access when a team member leaves. Access is checked on the next request. Previously downloaded files remain outside the store.
+Only the existing store owner can grant or remove team access in **Storefront & Team**. Confirm the exact staff email with its owner first. A staff admin can edit merchandise and storefront settings, manage orders, view customer details, access exports and manage campaigns. There is no photo-only staff role. Remove access when a team member leaves. Access is checked on the next request. Previously downloaded files remain outside the store.
 
 **Audit Log** shows recorded actions, actor, time and affected records. A SHA-256 hash chain helps detect inconsistencies in retained entries. Investigate gaps or verification errors before pruning records. Only the owner can prune or clear audit history. Keep independent backups for recovery.
 
@@ -35,5 +35,6 @@ Only the existing store owner can grant or remove team access in **Storefront & 
 - React and Vite serve the UI. `api/index.ts` routes to the Express app. Preserve the Vercel rewrites for `/admin`, `/api/*`, `/media/:file`, product pages, robots and the sitemap. Check `/api/health` for availability. It deliberately omits infrastructure details.
 - PostgreSQL requires `DATABASE_URL` on Vercel. Certificate verification is enabled. If the provider uses a private trust root, set its verified PEM certificate in `DATABASE_CA_CERT` on the server. Never commit connection strings or private keys. The server creates missing tables during initialization. Review migrations against a backup before using Drizzle deployment tools. Include `sc_home_content` and `sc_store_photos` in backups. A Vercel rollback changes code only.
 - Without Cloudinary, uploads use PostgreSQL and immutable, content-addressed `/media/` URLs. Monitor database size and egress as the photo collection grows. For optional Cloudinary uploads, configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` in Vercel. Keep existing media available after a storage change. Preserve `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` for optional Web Push.
-- Firebase Authentication uses Google sign-in. Keep the actual storefront hostname under **Authentication → Settings → Authorized domains**. Verify the browser key in Google Cloud Credentials is limited to the required Firebase APIs and authorized web origins. Check restrictions against real sign-in before retiring any key. Never use this browser key for unrelated paid Google APIs. Keep service-account material server-side.
-- The server verifies Google-issued Firebase ID tokens against the configured project and its signing keys before checking the roster. Owner identity lives on the server. The Google Analytics account does not automatically receive store access.
+- Before deployment, set **ADMIN_PASSWORD** in Vercel as a sensitive Production variable. Generate a unique password of 24 or more random characters, up to 256. Never put passwords in client variables, commits, tickets or chat. Missing or short credentials disable access.
+- Optional staff access requires both an approved roster entry and a separate unique password in **ADMIN_STAFF_PASSWORDS**, a sensitive server-only JSON object keyed by lowercase staff email. Remove both when revoking access. Never share the owner password.
+- To reset a password, replace the corresponding sensitive variable and redeploy. Only use separate test credentials in isolated staging. Keep old deployment URLs protected.

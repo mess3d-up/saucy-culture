@@ -1,6 +1,6 @@
 import { StoreStudio } from './StoreStudio';
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+
 import {
   ArrowLeft,
   BellRing,
@@ -40,7 +40,7 @@ import {
   updateStoreSettingsAdmin,
   uploadStoreImage,
 } from '../lib/api';
-import { auth, signInWithGoogle, signOutUser } from '../lib/firebase';
+
 import {
   APPAREL_CATEGORIES,
   APPAREL_SIZES,
@@ -83,7 +83,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onCatalogOrSettingsChanged,
   onExitAdmin,
 }) => {
-  const [user, setUser] = useState<User | null>(auth.currentUser);
+  const [user, setUser] = useState<{email: string} | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -177,36 +177,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAuditVerification(audit.verification);
   }, []);
 
-  useEffect(() => {
-    let revision = 0;
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      const check = ++revision;
-      setUser(nextUser);
-      setAuthError('');
-      setIsOwner(false);
-      setIsAuthorized(false);
-      setAuthChecking(!!nextUser);
-      if (!nextUser) {
-        setOrders([]); setAdminList([]); setCartLeads([]); setAuditLogs([]);
-        setCircleMembers([]); setRestockAlerts([]);
-        return;
-      }
-      try {
-        const identity = await checkAdminIdentity();
-        if (check !== revision) return;
-        await refreshAdminData(true);
-        if (check === revision && auth.currentUser?.uid === nextUser.uid) {
-          setIsOwner(identity.isOwner);
-          setIsAuthorized(true);
-        }
-      } catch {
-        if (check === revision) setAuthError('Could not open the store. Check your access and try signing in again.');
-      } finally {
-        if (check === revision) setAuthChecking(false);
-      }
-    });
-    return () => { revision++; unsub(); };
+  const signOutUser = useCallback(async () => {
+    setIsAuthorized(false); setIsOwner(false); setUser(null);
+    try {
+      const res = await fetch('/api/session/logout', { method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-Store-Admin': '1' }, body: '{}' });
+      if (!res.ok) throw new Error();
+      window.location.replace('/admin');
+    } catch { setAuthError('Sign-out could not be confirmed. Close this browser and try again.'); }
+  }, []);
+
+  const unlock = useCallback(async () => {
+    const identity = await checkAdminIdentity();
+    await refreshAdminData(true);
+    setUser({ email: identity.email }); setIsOwner(identity.isOwner); setIsAuthorized(true);
   }, [refreshAdminData]);
+  useEffect(() => {
+    void unlock().catch(() => setIsAuthorized(false)).finally(() => setAuthChecking(false));
+  }, [unlock]);
+  const [pendingLogin, setPendingLogin] = useState(false);
+  async function handleLogin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pendingLogin) return;
+    setPendingLogin(true); setAuthError('');
+    const data = new FormData(event.currentTarget);
+    event.currentTarget.reset();
+    try {
+      const res = await fetch('/api/session/login', { method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-Store-Admin': '1' },
+        body: JSON.stringify({ name: data.get('name'), password: data.get('password') }) });
+      if (res.status === 429) { setAuthError('Too many attempts. Try again in 15 minutes.'); return; }
+      if (!res.ok) throw new Error();
+      await unlock();
+    } catch { setAuthError('Sign-in failed. Check your credentials and try again.'); }
+    finally { setPendingLogin(false); }
+  }
 
   useEffect(() => {
     if (!isAuthorized) return;
@@ -462,7 +467,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     const clean = newAdminEmail.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
-      showNotice('Enter a valid Google email address.');
+      showNotice('Enter a valid staff email address.');
       return;
     }
     try {
@@ -561,34 +566,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <h1 className="font-display text-4xl uppercase">SAUCY CULTURE ADMIN</h1>
             <p className="text-sm text-[#9eb0a5]">
-              Sign in with an approved Google account. Sessions lock after 30 minutes of inactivity.
+              Authorized staff only. Sessions lock after 30 minutes of inactivity.
             </p>
           </div>
 
-          {user && !isAuthorized && (
-            <div className="bg-[#090b0a] border border-[#ff6b6b]/50 rounded-lg p-3.5 text-xs text-[#ff6b6b] space-y-2">
-              <p>
-                Access could not be confirmed for <strong>{user.email}</strong>. Ask the store owner to check your access.
-              </p>
-              <button
-                type="button"
-                onClick={() => void signOutUser()}
-                className="underline font-bold"
-              >
-                Switch Google Account
-              </button>
-            </div>
-          )}
-
-          {authError && <p className="text-xs text-[#ff6b6b]">{authError}</p>}
-
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle().catch(() => setAuthError('Google sign-in did not finish. Allow the pop-up and try again.'))}
-            className="w-full py-3.5 px-5 rounded bg-[#e0531f] hover:bg-[#c84617] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-          >
-            Sign in with Google
-          </button>
+          <form onSubmit={handleLogin} className="space-y-4 text-left">
+            <label className="block text-sm text-[#d8e0db]">Username or staff email
+              <input name="name" required autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254}
+                className="block mt-1.5 w-full rounded-md bg-[#090b0a] border border-[#43574b] text-white p-3 focus:border-[#ff8049]" />
+            </label>
+            <label className="block text-sm text-[#d8e0db]">Password
+              <input name="password" type="password" required maxLength={256} autoComplete="current-password"
+                className="block mt-1.5 w-full rounded-md bg-[#090b0a] border border-[#43574b] text-white p-3 focus:border-[#ff8049]" />
+            </label>
+            {authError && <p role="alert" className="text-sm text-[#ff977c]">{authError}</p>}
+            <button type="submit" disabled={pendingLogin} className="w-full py-3.5 px-5 rounded bg-[#c44413] hover:bg-[#ae3a0e] text-white text-sm font-bold uppercase tracking-wider disabled:opacity-60">
+              {pendingLogin ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
         </div>
       </div>
     );
@@ -1847,7 +1842,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div>
                 <h2 className="font-display text-2xl uppercase">Client &amp; Team Access</h2>
                 <p className="text-xs text-[#9eb0a5] mt-1">
-                  Invite your client&apos;s Google email. Every move they make is recorded under
+                  Staff need a separate password configured on the server. Activity is recorded under
                   their verified email in the tamper-evident Audit Log.
                 </p>
               </div>
@@ -1993,7 +1988,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <tr className="border-b border-[#24332a] text-[11px] uppercase text-[#9eb0a5]">
                         <th className="py-3 px-4">#</th>
                         <th className="py-3 px-4">Timestamp</th>
-                        <th className="py-3 px-4">Actor (Google)</th>
+                        <th className="py-3 px-4">Actor</th>
                         <th className="py-3 px-4">Action</th>
                         <th className="py-3 px-4">Target</th>
                         <th className="py-3 px-4">Details</th>
