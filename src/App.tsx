@@ -49,6 +49,12 @@ function readSavedItems(key: string): (CartItem | WishlistItem)[] {
   }
 }
 
+function publicSupportAddress(value?: string) {
+  const email = value?.trim() ?? '';
+  return /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) && !/^admin(?:\+[^@]*)?@/i.test(email)
+    ? email : 'support@saucyculture.in';
+}
+
 function StorefrontApp() {
   const [viewMode, setViewMode] = useState<'store' | 'admin'>(() =>
     ['/admin','/admin/'].includes(window.location.pathname) ? 'admin' : 'store'
@@ -187,6 +193,7 @@ function StorefrontApp() {
       setProducts(prods);
       setSettings({
         ...cfg,
+        supportEmail: publicSupportAddress(cfg.supportEmail),
         supportWhatsapp: cfg.supportWhatsapp?.trim() || '919876543210',
         announcementText: /upi/i.test(cfg.announcementText)
           ? 'Cash on delivery · ' + (cfg.freeShippingThresholdINR > 0 ? 'Free shipping from ₹' + cfg.freeShippingThresholdINR.toLocaleString('en-IN') : 'Pan-India shipping')
@@ -459,6 +466,11 @@ function StorefrontApp() {
     );
   }
 
+  const supportAddress = publicSupportAddress(settings.supportEmail);
+  const emailSupport = 'mailto:' + supportAddress;
+  const orderHelp = emailSupport + '?subject=' + encodeURIComponent('Saucy Culture order help') +
+    '&body=' + encodeURIComponent('Order ID (if available): \nMy question: ');
+
   if (settings.maintenanceMode) {
     return (
       <div className="min-h-screen bg-[#0c0d10] text-white flex flex-col items-center justify-center p-6 text-center">
@@ -493,6 +505,9 @@ function StorefrontApp() {
             >
               Track Existing Order
             </button>
+            <a href={orderHelp} className="px-5 py-2.5 rounded border border-neutral-600 text-xs font-bold uppercase tracking-wider hover:border-white">
+              Email order support
+            </a>
           </div>
         </div>
         <TrackOrderModal
@@ -611,6 +626,7 @@ function StorefrontApp() {
               <div role="alert" className="py-10 text-center space-y-4">
                 <p>We couldn’t check the latest prices and sizes. Your bag is saved.</p>
                 <button type="button" onClick={() => void refreshStorefront()} className="px-5 py-3 bg-black text-white rounded">Retry</button>
+                <p className="text-sm"><a className="underline underline-offset-4" href={orderHelp}>Need help with an existing order?</a></p>
               </div>
             ) : filteredProducts.length === 0 ? (
               <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-12 text-center space-y-3">
@@ -728,8 +744,9 @@ function StorefrontApp() {
               India-born basketball × streetwear label. Crafted in New Delhi with heavyweight cotton
               fleece, pro-mesh knits, and fearless court graphics.
             </p>
-            <p className="text-xs text-neutral-400">
-              <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
+            <p className="text-xs font-bold uppercase tracking-wider text-white">Customer care</p>
+            <p className="text-sm text-neutral-300 break-words">
+              <a className="underline underline-offset-4 hover:text-white" href={emailSupport}>{supportAddress}</a>
               {settings.supportWhatsapp && <span> · <a href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp.replace(/\D/g, '')}</a></span>}
             </p>
           </div>
@@ -761,6 +778,7 @@ function StorefrontApp() {
               >
                 Track Order
               </button>
+              <a href={orderHelp} className="block text-neutral-300 hover:text-[#e0531f]">Email order support</a>
             </div>
 
             <div className="space-y-2">
