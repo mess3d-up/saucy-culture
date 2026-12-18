@@ -90,6 +90,7 @@ export async function fetchStoreSettings(signal?: AbortSignal): Promise<StoreSet
 }
 
 export async function placeCustomerOrder(params: {
+  customerEmail?: string;
   customerName: string;
   customerPhone: string;
   shippingAddr: string;
