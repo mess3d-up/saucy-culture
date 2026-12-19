@@ -6,6 +6,7 @@ import { formatINR, getSizeStock } from '../utils/commerce';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  outfit?: Product;
   preferredSize?: ApparelSize;
   freeShippingThresholdINR: number;
   upiAvailable: boolean;
@@ -20,6 +21,7 @@ interface ProductDetailModalProps {
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
+  outfit,
   preferredSize,
   freeShippingThresholdINR,
   upiAvailable,
@@ -313,6 +315,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 )}
               </button>
 
+              {outfit && (
+                <aside className="border-t border-neutral-200 pt-3 text-sm text-neutral-700">
+                  <span className="block mb-1 text-[11px] font-bold uppercase tracking-widest">Wear it with</span>
+                  <a className="inline-flex min-h-10 items-center gap-2 underline underline-offset-4 hover:text-[#b93b10]" href={'/products/' + encodeURIComponent(outfit.slug)}>
+                    {outfit.name} · {formatINR(outfit.priceINR)} <span aria-hidden="true">→</span>
+                  </a>
+                </aside>
+              )}
               {bagCount > 0 && <button type="button" className="sc-bag-link" onClick={onOpenBag}>View bag ({bagCount}) →</button>}
               <div className="flex flex-col gap-1.5 text-[11px] text-neutral-600">
                 <span className="inline-flex items-center gap-2">

@@ -450,3 +450,47 @@ export function merchantPolicies(priceINR: number, settings: Pick<StoreSettings,
     },
   };
 }
+
+// The original Cream listing names two different fabrics. Keep its verified
+// design details until the merchant corrects one of those fields in Studio.
+export function storefrontProduct(product: Product): Product {
+  if (product.slug !== 'sauce-flame-hoodie-cream' ||
+      !product.spec?.startsWith('460 GSM loop-back French terry ·') ||
+      !product.description?.startsWith('Thick winter-grade washed bone fleece built for late-night court sessions. ')) return product;
+  return {
+    ...product,
+    spec: product.spec.replace('460 GSM loop-back French terry', '460 GSM'),
+    description: product.description.replace('Thick winter-grade washed bone fleece built for late-night court sessions. ', ''),
+  };
+}
+
+// Keep initial HTML and in-app navigation in sync with the editable catalogue.
+export function productSearchCopy(product: Pick<Product, 'name' | 'spec' | 'description' | 'category'>) {
+  const name = product.name.replace(/\s+/g, ' ').trim();
+  const spec = (product.spec || '').replace(/\s+/g, ' ').trim();
+  const weight = spec.match(/\b\d{2,4}\s*gsm\b/i)?.[0].replace(/\s*gsm/i, ' GSM');
+  let label = name.replace(/\bTee\b/i, 'T-Shirt');
+  if (!/basketball/i.test(label) && /\b(?:court|hoop|streetball|basketball)\b/i.test(spec + ' ' + product.description)) {
+    label = label.replace(/\b(Jersey|Shorts)\b/i, 'Basketball $1');
+  }
+  const suffix = weight && !/gsm/i.test(label) && label.length <= 42 ? ' | ' + weight : '';
+  const title = label + suffix + ' | Saucy Culture';
+  const details = (spec || product.description || '').replace(/\s+/g, ' ').trim().replace(/[.]+$/, '');
+  const blurb = label + (details ? ' — ' + details : '');
+  const delivery = '. Cash on delivery across India.';
+  const summary = blurb.length + delivery.length <= 160 ? blurb + delivery
+    : blurb.length < 160 ? blurb + '.' : blurb.slice(0, 157).replace(/\s+\S*$/, '') + '…';
+  return { title, summary, label };
+}
+
+// Show a complementary piece only when the store has a size available.
+export function outfitMatch(product: Product, products: Product[]) {
+  const category = product.category === 'Shorts' ? 'Jerseys' : product.category === 'Hoodies' ? 'Tees' : 'Shorts';
+  return products.find(item => item.active && item.slug && item.category === category && getTotalStock(item) > 0);
+}
+
+export function searchWords(value: string) {
+  return value.toLowerCase().replace(/\b(?:t[ -]?shirts?|tees?)\b/g, 'tee')
+    .replace(/\bjerseys\b/g, 'jersey').replace(/\bhoodies\b/g, 'hoodie')
+    .replace(/(\d)\s*gsm\b/g, '$1 gsm').replace(/[^a-z0-9\u0080-\uffff]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+}
