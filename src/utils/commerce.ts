@@ -451,6 +451,19 @@ export function merchantPolicies(priceINR: number, settings: Pick<StoreSettings,
   };
 }
 
+// The original Cream listing names two different fabrics. Keep its verified
+// design details until the merchant corrects one of those fields in Studio.
+export function storefrontProduct(product: Product): Product {
+  if (product.slug !== 'sauce-flame-hoodie-cream' ||
+      !product.spec?.startsWith('460 GSM loop-back French terry ·') ||
+      !product.description?.startsWith('Thick winter-grade washed bone fleece built for late-night court sessions. ')) return product;
+  return {
+    ...product,
+    spec: product.spec.replace('460 GSM loop-back French terry', '460 GSM'),
+    description: product.description.replace('Thick winter-grade washed bone fleece built for late-night court sessions. ', ''),
+  };
+}
+
 // Keep initial HTML and in-app navigation in sync with the editable catalogue.
 export function productSearchCopy(product: Pick<Product, 'name' | 'spec' | 'description' | 'category'>) {
   const name = product.name.replace(/\s+/g, ' ').trim();
