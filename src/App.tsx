@@ -25,7 +25,7 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies } from './utils/commerce';
+import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies, outfitMatch, productSearchCopy, searchWords } from './utils/commerce';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
   default: module.AdminDashboard,
@@ -102,12 +102,13 @@ function StorefrontApp() {
   // Keep titles and canonical links in sync with in-page navigation and Back/Forward.
   useEffect(() => {
     if (productPath.startsWith('/products/') && !selectedProduct) return;
-    const title = selectedProduct ? selectedProduct.name + ' | Saucy Culture India' : 'Saucy Culture India | Basketball Jerseys & Streetwear';
+    const copy = selectedProduct ? productSearchCopy(selectedProduct) : null;
+    const title = copy?.title ?? 'Saucy Culture India | Basketball Jerseys & Streetwear';
     const url = 'https://www.saucyculture.in' + (selectedProduct ? productPath : '/');
     document.title = viewMode === 'admin' ? 'Store admin | Saucy Culture' : title;
     document.querySelector('link[rel="canonical"]')?.setAttribute('href', url);
     const detail = selectedProduct ? (selectedProduct.description || selectedProduct.spec || selectedProduct.name).replace(/\s+/g, ' ').trim() : '';
-    const description = selectedProduct ? (detail.length > 158 ? detail.slice(0,155).replace(/\s+\S*$/, '') + '…' : detail) : 'Shop Saucy Culture basketball jerseys, mesh shorts, heavyweight hoodies and oversized tees from New Delhi. Cash on delivery across India.';
+    const description = copy?.summary ?? 'Shop Saucy Culture basketball jerseys, mesh shorts, heavyweight hoodies and oversized tees from New Delhi. Cash on delivery across India.';
     document.querySelector('meta[name="description"]')?.setAttribute('content', description);
     const preview = {
       title, url, description, type: selectedProduct ? 'product' : 'website',
@@ -294,14 +295,14 @@ function StorefrontApp() {
   };
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const terms = searchWords(searchQuery);
     return activeProducts.filter((p) => {
       if (activeCategory !== 'All' && p.category !== activeCategory) return false;
       if (activeCollection !== 'All Drops' && p.collection !== activeCollection) return false;
       if (sizeFilter && getSizeStock(p, sizeFilter) < 1) return false;
-      if (q) {
-        const hay = `${p.name} ${p.category} ${p.collection} ${p.spec}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (terms.length) {
+        const hay = searchWords([p.name, p.category, p.collection, p.spec, p.description, productSearchCopy(p).label].join(' ')).join(' ');
+        if (!terms.every(term => hay.includes(term))) return false;
       }
       return true;
     }).sort((a, b) => {
@@ -591,6 +592,15 @@ function StorefrontApp() {
                 </div>}
               </div>
             </div>
+            {!searchQuery.trim() && filteredProducts.length > 0 && (
+              <p className="max-w-2xl text-sm leading-relaxed text-neutral-700">
+                {activeCategory === 'All' ? 'Basketball streetwear from New Delhi. Pair a mesh jersey with court shorts or layer a heavyweight hoodie over a boxy T-shirt.'
+                  : activeCategory === 'Jerseys' ? 'Compare the mesh, neckline and fit. For a court look, match the trim on your jersey to your shorts.'
+                  : activeCategory === 'Shorts' ? 'Start with the hem and pocket details. A plain tee keeps the focus on the side graphics.'
+                  : activeCategory === 'Hoodies' ? 'Check the fabric weight and shoulder cut before you layer up. GSM tells you how much a square metre of fabric weighs.'
+                  : activeCategory === 'Tees' ? 'For a boxy fit, compare the chest width and length of a favourite T-shirt with the size guide.' : null}
+              </p>
+            )}
             <div className="shop-toolbar">
               <div className="shop-categories" role="group" aria-label="Filter by apparel category">
                 {(['All', ...APPAREL_CATEGORIES] as const).map(cat => (
@@ -830,6 +840,7 @@ function StorefrontApp() {
       {bagNotice && <p role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-lg bg-[#111] text-white text-sm py-3 px-5 shadow-lg w-max max-w-[90vw]">{bagNotice}</p>}
       <ProductDetailModal
         product={selectedProduct}
+        outfit={selectedProduct ? outfitMatch(selectedProduct, activeProducts) : undefined}
         preferredSize={detailSize}
         upiAvailable={storeStatus === 'ready' && isUpiAvailable(settings.upiId)}
         freeShippingThresholdINR={settings.freeShippingThresholdINR}
