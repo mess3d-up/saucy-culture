@@ -124,6 +124,15 @@ export function createApiApp() {
     }
   });
 
+  // Public documents always use the configured storefront origin, never the request host.
+  const origin = 'https://www.saucyculture.in';
+  const productUrl = (slug: string) => origin + '/products/' + encodeURIComponent(slug);
+  const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  const notFound = '<!doctype html><html lang="en-IN"><title>Style unavailable | Saucy Culture</title><body><h1>This style is unavailable</h1><a href="/">Shop the current collection</a></body></html>';
+  const unavailable = (res: Response) => res.status(503).set('Retry-After','120').set('Cache-Control', 'no-store')
+    .type('html').send('<!doctype html><html lang="en-IN"><title>Saucy Culture</title><body><p>The collection is temporarily unavailable. Please try again shortly.</p><a href="/">Visit the shop</a></body></html>');
+
   app.get('/robots.txt', (_req, res) => {
     res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/admin/\nDisallow: /api/track\n\nSitemap: ' + origin + '/sitemap.xml\n');
   });
