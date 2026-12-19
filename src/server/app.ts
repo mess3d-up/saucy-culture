@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
-import { buildRestockPitch, merchantPolicies } from '../utils/commerce.js';
+import { buildRestockPitch, merchantPolicies, outfitMatch, productSearchCopy } from '../utils/commerce.js';
 import { extractRequestIp, isOwnerEmail, verifySession, sameSiteRequest, login, logout } from './auth.js';
 import { dispatchWebPushBatch, getWebPushStatus } from './push.js';
 import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit.js';
@@ -167,9 +167,9 @@ export function createApiApp() {
       const product = products.find(p => p.active && p.slug === req.params.slug);
       if (!product) return res.status(404).type('html').send(notFound);
       const url = productUrl(product.slug);
-      const title = product.name + ' | Saucy Culture India';
+      const { title, summary } = productSearchCopy(product);
       const description = (product.description || product.spec || product.name).replace(/\s+/g, ' ').trim();
-      const summary = description.length > 158 ? description.slice(0,155).replace(/\s+\S*$/, '') + '…' : description;
+      const match = outfitMatch(product, products);
       const image = new URL(product.image, origin);
       if (!['https:', 'http:'].includes(image.protocol)) return res.status(404).type('html').send(notFound);
       const available = Object.values(product.stockBySize).some(n => Number(n) > 0);
@@ -206,6 +206,8 @@ export function createApiApp() {
         '</h1><img width="350" style="max-width:100%" src="' + escapeHtml(image.href) + '" alt="' + escapeHtml(product.name) +
         '"><p>₹' + Number(product.priceINR).toLocaleString('en-IN') + (available ? ' · In stock' : ' · Out of stock') +
         '</p><p>' + escapeHtml(description) + '</p>' +
+        (product.spec && product.spec !== description ? '<p>' + escapeHtml(product.spec) + '</p>' : '') +
+        (match ? '<p>Wear it with <a href="' + escapeHtml(productUrl(match.slug)) + '">' + escapeHtml(match.name) + '</a></p>' : '') +
         (related ? '<nav aria-label="More in this category"><h2>More ' + escapeHtml(product.category) + '</h2><ul>' + related + '</ul></nav>' : '') +
         '<noscript>Enable JavaScript to select your size and check out.</noscript></main>';
       const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
