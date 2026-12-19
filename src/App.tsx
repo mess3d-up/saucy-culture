@@ -25,7 +25,7 @@ import {
   type StoreSettings,
   type WishlistItem,
 } from './types/store';
-import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies, outfitMatch, productSearchCopy, searchWords } from './utils/commerce';
+import { formatINR, getSizeStock, isUpiAvailable, merchantPolicies, outfitMatch, productSearchCopy, searchWords, storefrontProduct } from './utils/commerce';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({
   default: module.AdminDashboard,
@@ -191,7 +191,7 @@ function StorefrontApp() {
         fetchProducts(controller.signal), fetchStoreSettings(controller.signal),
       ]);
       if (currentRequest.current !== controller) return;
-      setProducts(prods);
+      setProducts(prods.map(storefrontProduct));
       setSettings({
         ...cfg,
         supportEmail: publicSupportAddress(cfg.supportEmail),
@@ -598,7 +598,7 @@ function StorefrontApp() {
                   : activeCategory === 'Jerseys' ? 'Compare the mesh, neckline and fit. For a court look, match the trim on your jersey to your shorts.'
                   : activeCategory === 'Shorts' ? 'Start with the hem and pocket details. A plain tee keeps the focus on the side graphics.'
                   : activeCategory === 'Hoodies' ? 'Check the fabric weight and shoulder cut before you layer up. GSM tells you how much a square metre of fabric weighs.'
-                  : activeCategory === 'Tees' ? 'For a boxy fit, compare the chest width and length of a favourite T-shirt with the size guide.' : null}
+                  : activeCategory === 'Tees' ? 'For a boxy fit, compare the chest measurement and length of a favourite T-shirt with the size guide.' : null}
               </p>
             )}
             <div className="shop-toolbar">
