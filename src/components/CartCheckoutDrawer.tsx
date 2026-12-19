@@ -63,6 +63,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 }) => {
   const [step, setStep] = useState<'bag' | 'checkout' | 'confirmed'>('bag');
   const [customerName, setCustomerName] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const emailUpdates = 'orderEmailEnabled' in settings && settings.orderEmailEnabled === true;
   const [customerPhone, setCustomerPhone] = useState('');
   const [shippingAddr, setShippingAddr] = useState('');
   const [city, setCity] = useState('');
@@ -188,6 +190,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     setSubmitting(true);
     try {
       const result = await placeCustomerOrder({
+        customerEmail: emailUpdates ? customerEmail.trim() || undefined : undefined,
         customerName,
         customerPhone,
         shippingAddr,
@@ -215,6 +218,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       });
       setCustomerName('');
       setCustomerPhone('');
+      setCustomerEmail('');
       setShippingAddr('');
       setCity('');
       setPincode('');
@@ -564,6 +568,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     className="w-full px-3.5 py-2.5 rounded bg-neutral-50 border border-neutral-300 focus:border-[#111111] focus:bg-white focus:outline-none text-sm text-[#111111]"
                   />
                 </div>
+
+                {emailUpdates && (
+                  <div>
+                    <label htmlFor="chk-order-email" className="block text-xs font-bold uppercase tracking-wider text-neutral-700 mb-1">
+                      Email for order updates <span className="font-normal normal-case">(optional)</span>
+                    </label>
+                    <input id="chk-order-email" type="email" inputMode="email" autoComplete="email"
+                      maxLength={254} value={customerEmail} onChange={e => setCustomerEmail(e.target.value)}
+                      aria-describedby="chk-order-email-note" placeholder="you@example.com"
+                      className="w-full px-3.5 py-2.5 rounded bg-neutral-50 border border-neutral-300 focus:border-[#111111] focus:bg-white focus:outline-none text-sm text-[#111111]" />
+                    <p id="chk-order-email-note" className="mt-1 text-xs text-neutral-600">
+                      We use Resend to email your order receipt and status updates only. No marketing.
+                    </p>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>

@@ -164,7 +164,7 @@ async function ensurePgReady(): Promise<void> {
       SELECT NOT EXISTS (
         SELECT 1 FROM unnest(ARRAY['products','orders','order_tracking','circle_members','cart_leads',
           'restock_alerts','push_subscriptions','store_settings','sc_home_content','sc_store_photos',
-          'admins','admin_audit_logs','rate_limits']) AS required(rel)
+          'admins','admin_audit_logs','rate_limits','sc_order_contacts','sc_order_mail']) AS required(rel)
         WHERE to_regclass(required.rel) IS NULL
       ) AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
         AND ((table_name = 'orders' AND column_name IN ('tracking_token','reserved_until'))
@@ -251,6 +251,16 @@ async function ensurePgReady(): Promise<void> {
           sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
         );
         await tx.execute(sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`);
+        await tx.execute(sql`CREATE TABLE IF NOT EXISTS sc_order_contacts (
+          order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE, email TEXT NOT NULL
+        )`);
+        await tx.execute(sql`CREATE TABLE IF NOT EXISTS sc_order_mail (
+          id BIGSERIAL PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('admin','customer')), status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0, due_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`);
+        await tx.execute(sql`CREATE INDEX IF NOT EXISTS sc_order_mail_queue ON sc_order_mail(order_id,kind,id)`);
         await tx.execute(
           sql`ALTER TABLE order_tracking ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT ''`
         );
@@ -621,7 +631,8 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       .limit(1);
     const result = await db.execute(sql`SELECT content FROM sc_home_content WHERE id = 'main'`);
     const homepage = result.rows[0]?.content as StoreSettings['homepage'];
-    return { ...(rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS), ...(homepage ? { homepage } : {}) };
+    const settings = { ...(rows[0] ? mapPgSettings(rows[0]) : DEFAULT_STORE_SETTINGS), ...(homepage ? { homepage } : {}), orderEmailEnabled: orderMailEnabled() };
+    return settings;
   }
 
   return readLocalStore().settings;
@@ -710,6 +721,97 @@ function generateServerTrackingToken(): string {
 
 type PgTx = Parameters<Parameters<NonNullable<ReturnType<typeof getDb>>['transaction']>[0]>[0];
 
+// Delivery is opt-in. Keep recipient addresses out of public tracking and analytics.
+function orderMailEnabled() {
+  return process.env.ORDER_EMAIL_ENABLED === 'true' && Boolean(process.env.RESEND_API_KEY?.trim()) &&
+    (!process.env.VERCEL_ENV || process.env.VERCEL_ENV === 'production');
+}
+
+function orderRecipient(value: unknown) {
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string' || value.length > 254 || /[\r\n]/.test(value)) {
+    throw new StoreInputError('Check your email address or leave it blank.');
+  }
+  const address = value.trim();
+  if (address && (!/^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/i.test(address) || address.split('@')[0].length > 64)) {
+    throw new StoreInputError('Check your email address or leave it blank.');
+  }
+  return address;
+}
+
+const mailLabels: Partial<Record<OrderStatus, string>> = {
+  PAYMENT_ON_HOLD: 'Order received, awaiting confirmation', COD_CONFIRMED: 'Order confirmed',
+  PACKED: 'Order packed', DISPATCHED: 'Order dispatched', DELIVERED: 'Order delivered', CANCELLED: 'Order cancelled',
+};
+
+async function enqueueOrderMail(tx: PgTx, id: string, status: OrderStatus, initialEmail?: string) {
+  if (!orderMailEnabled() || !mailLabels[status]) return;
+  if (initialEmail !== undefined) {
+    await tx.execute(sql`INSERT INTO sc_order_mail (order_id, kind, status) VALUES (${id}, 'admin', ${status})`);
+    if (initialEmail) {
+      await tx.execute(sql`INSERT INTO sc_order_contacts (order_id, email) VALUES (${id}, ${initialEmail})`);
+    }
+  }
+  await tx.execute(sql`INSERT INTO sc_order_mail (order_id, kind, status)
+    SELECT order_id, 'customer', ${status} FROM sc_order_contacts WHERE order_id = ${id}`);
+}
+
+function orderMessage(number: string, total: number, status: OrderStatus, admin: boolean) {
+  const label = admin ? 'New COD order' : mailLabels[status];
+  if (!label || !/^SC-IN-[A-Z0-9]{6,12}$/.test(number) || !Number.isSafeInteger(total)) throw new Error('Invalid order notice');
+  const action = admin ? 'Review this order in your private store dashboard.' :
+    status === 'CANCELLED' ? 'This order has been cancelled. No payment is due.' :
+    status === 'DELIVERED' ? 'Thank you for shopping with Saucy Culture.' :
+    'Pay only on delivery. Keep your tracking key private.';
+  const line = 'Order ' + number + ' · ₹' + total.toLocaleString('en-IN') + ' · Cash on delivery';
+  const support = 'support@saucyculture.in';
+  return {
+    from: 'Saucy Culture <orders@orders.saucyculture.in>', reply_to: support,
+    subject: label + ' | ' + number,
+    text: ['SAUCY CULTURE', label, line, action, 'Questions? ' + support].join('\n\n'),
+    html: '<div style="font:16px/1.6 Arial,sans-serif;max-width:540px;margin:auto;color:#151515">' +
+      '<div style="background:#111;color:white;padding:20px;font-weight:bold;border-bottom:4px solid #e0531f">SAUCY CULTURE</div>' +
+      '<div style="padding:20px"><h2>' + label + '</h2><p>' + line + '</p><p>' + action + '</p>' +
+      '<p>Questions? <a href="mailto:' + support + '">' + support + '</a></p></div></div>',
+  };
+}
+
+// Claim a bounded batch. A short lease recovers interrupted requests. Retry on later
+// orders or dashboard visits, within the provider's 24-hour deduplication window.
+async function flushOrderMail() {
+  if (!orderMailEnabled() || !hasDatabaseUrl()) return;
+  try {
+    const db = getDb()!;
+    const batch = await db.execute(sql`WITH pending AS (
+      SELECT m.id FROM sc_order_mail m WHERE m.due_at <= NOW() AND m.attempts < 6
+        AND m.created_at > NOW() - interval '23 hours'
+        AND NOT EXISTS (SELECT 1 FROM sc_order_mail prev WHERE prev.order_id=m.order_id
+          AND prev.kind=m.kind AND prev.id<m.id AND prev.attempts<6 AND prev.created_at > NOW() - interval '23 hours')
+      ORDER BY m.id LIMIT 4 FOR UPDATE SKIP LOCKED
+    ), claimed AS (
+      UPDATE sc_order_mail m SET attempts=attempts+1, due_at=NOW()+interval '2 minutes'
+      FROM pending WHERE m.id=pending.id RETURNING m.*
+    ) SELECT c.id,c.kind,c.status,o.order_number,o.total_inr,r.email FROM claimed c
+      JOIN orders o ON o.id=c.order_id LEFT JOIN sc_order_contacts r ON r.order_id=o.id`);
+    await Promise.all(batch.rows.map(async row => {
+      try {
+        const admin = row.kind === 'admin';
+        const to = admin ? 'admin@saucyculture.in' : orderRecipient(row.email);
+        if (!to) return;
+        const message = orderMessage(String(row.order_number), Number(row.total_inr), row.status as OrderStatus, admin);
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST', signal: AbortSignal.timeout(3000),
+          headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY?.trim(), 'Content-Type': 'application/json',
+            'Idempotency-Key': 'sc-' + row.order_number + '-' + row.id },
+          body: JSON.stringify({ ...message, to: [to] }),
+        });
+        if (response.ok) await db.execute(sql`DELETE FROM sc_order_mail WHERE id=${row.id}`);
+        else console.warn('Order email deferred', response.status);
+      } catch { console.warn('Order email delivery interrupted'); }
+    }));
+  } catch { console.warn('Order email queue unavailable'); }
+}
+
 async function releaseExpiredReservationsPg(tx: PgTx, now: Date): Promise<number> {
   const expiredOrders = await tx
     .select()
@@ -767,6 +869,10 @@ async function releaseExpiredReservationsPg(tx: PgTx, now: Date): Promise<number
         updatedAt: now,
       })
       .where(eq(orderTrackingTable.orderNumber, order.orderNumber));
+  }
+
+  for (const expired of expiredOrders) {
+    if (expired.paymentMethod === 'COD') await enqueueOrderMail(tx, expired.id, 'CANCELLED');
   }
 
   for (const [pid, stock] of stockByProd.entries()) {
@@ -833,6 +939,7 @@ export async function releaseExpiredReservations(
       }
       return count;
     });
+    await flushOrderMail();
     return { releasedCount };
   }
 
@@ -850,6 +957,7 @@ export async function releaseExpiredReservations(
 }
 
 export async function placeCustomerOrder(params: {
+  customerEmail?: string;
   customerName: string;
   customerPhone: string;
   shippingAddr: string;
@@ -904,6 +1012,7 @@ export async function placeCustomerOrder(params: {
     }
   }
 
+  const customerEmail = orderMailEnabled() ? orderRecipient(params.customerEmail) : '';
   const orderNumber = generateServerOrderNumber();
   const trackingToken = generateServerTrackingToken();
   const orderId = `ord_${orderNumber.toLowerCase()}_${randomBytes(4).toString('hex')}`;
@@ -918,7 +1027,7 @@ export async function placeCustomerOrder(params: {
   if (hasDatabaseUrl()) {
     await ensurePgReady();
     const db = getDb()!;
-    return db.transaction(async (tx) => {
+    const receipt = await db.transaction(async (tx) => {
       // Opportunistically release any expired unpaid reservations before checking stock
       await releaseExpiredReservationsPg(tx, now);
 
@@ -1023,8 +1132,11 @@ export async function placeCustomerOrder(params: {
         trackingId: '',
       });
 
+      await enqueueOrderMail(tx, orderId, initialStatus, customerEmail);
       return { orderId, orderNumber, trackingToken, totalINR: authoritative.totalINR };
     });
+    await flushOrderMail();
+    return receipt;
   }
 
   const store = readLocalStore();
@@ -1441,6 +1553,7 @@ export async function listAdminDashboardData() {
   if (hasDatabaseUrl()) {
     await ensurePgReady();
     const db = getDb()!;
+    await flushOrderMail();
     const [orders, circleMembers, cartLeads, restockAlerts, admins, pushSubs] = await Promise.all([
       db.select().from(ordersTable).orderBy(desc(ordersTable.createdAt)),
       db.select().from(circleMembersTable).orderBy(desc(circleMembersTable.joinedAt)),
@@ -1763,7 +1876,7 @@ export async function updateOrderStatusAdmin(
   if (hasDatabaseUrl()) {
     await ensurePgReady();
     const db = getDb()!;
-    return db.transaction(async (tx) => {
+    const savedOrder = await db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(ordersTable)
@@ -1851,6 +1964,9 @@ export async function updateOrderStatusAdmin(
         })
         .where(eq(orderTrackingTable.orderNumber, order.orderNumber));
 
+      if (order.paymentMethod === 'COD' && order.paymentStatus !== nextStatus) {
+        await enqueueOrderMail(tx, order.id, nextStatus);
+      }
       await appendAuditPg(tx, actor, 'ORDER_UPDATE', 'order', order.orderNumber, {
         prevStatus: order.paymentStatus,
         nextStatus,
@@ -1872,6 +1988,8 @@ export async function updateOrderStatusAdmin(
         updatedAt: updated.updatedAt.toISOString(),
       } as Order;
     });
+    await flushOrderMail();
+    return savedOrder;
   }
 
   const store = readLocalStore();
