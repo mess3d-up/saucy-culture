@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { assertProductionDatabaseConfigured, isProductionRuntime } from '../db/index.js';
-import { buildRestockPitch, merchantPolicies, outfitMatch, productSearchCopy } from '../utils/commerce.js';
+import { buildRestockPitch, merchantPolicies, outfitMatch, productSearchCopy, storefrontProduct } from '../utils/commerce.js';
 import { extractRequestIp, isOwnerEmail, verifySession, sameSiteRequest, login, logout } from './auth.js';
 import { dispatchWebPushBatch, getWebPushStatus } from './push.js';
 import { isHoneypotTriggered, RATE_LIMITS, rateLimitMiddleware } from './rateLimit.js';
@@ -164,8 +164,9 @@ export function createApiApp() {
     try {
       const [products, settings] = await Promise.all([listProducts(false), getStoreSettings()]);
       if (settings.maintenanceMode) return unavailable(res);
-      const product = products.find(p => p.active && p.slug === req.params.slug);
-      if (!product) return res.status(404).type('html').send(notFound);
+      const listing = products.find(p => p.active && p.slug === req.params.slug);
+      if (!listing) return res.status(404).type('html').send(notFound);
+      const product = storefrontProduct(listing);
       const url = productUrl(product.slug);
       const { title, summary } = productSearchCopy(product);
       const description = (product.description || product.spec || product.name).replace(/\s+/g, ' ').trim();
