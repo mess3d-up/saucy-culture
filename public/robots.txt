@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/admin/
+Disallow: /api/track
+
+Sitemap: https://www.saucyculture.in/sitemap.xml
