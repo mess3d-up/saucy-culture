@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CourtAndCircleSection } from './components/CourtAndCircleSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HeroSection } from './components/HeroSection';
+import { HeroSection, storyCollection } from './components/HeroSection';
 import { LeadNotificationSystem } from './components/LeadNotificationSystem';
 import { Navbar } from './components/Navbar';
 import { PolicyModal, type PolicyTopic } from './components/PolicyModal';
@@ -191,11 +191,10 @@ function StorefrontApp() {
         fetchProducts(controller.signal), fetchStoreSettings(controller.signal),
       ]);
       if (currentRequest.current !== controller) return;
-      setProducts(prods.map(storefrontProduct));
+      setProducts(prods.map(storefrontProduct).map(item => ({ ...item, collection: storyCollection(item) })));
       setSettings({
         ...cfg,
         supportEmail: publicSupportAddress(cfg.supportEmail),
-        supportWhatsapp: cfg.supportWhatsapp?.trim() || '919876543210',
         announcementText: /upi/i.test(cfg.announcementText)
           ? 'Cash on delivery · ' + (cfg.freeShippingThresholdINR > 0 ? 'Free shipping from ₹' + cfg.freeShippingThresholdINR.toLocaleString('en-IN') : 'Pan-India shipping')
           : cfg.announcementText,
@@ -312,7 +311,7 @@ function StorefrontApp() {
     });
   }, [activeProducts, activeCategory, activeCollection, searchQuery, sizeFilter, sortOrder]);
 
-  const [swipeView, setSwipeView] = useState(false);
+  const [swipeView, setSwipeView] = useState(true);
   const rail = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; left: number; moved: boolean } | null>(null);
   const [progress, setProgress] = useState({ fraction: 0, visible: 1 });
@@ -524,7 +523,13 @@ function StorefrontApp() {
   return (
     <div className="storefront min-h-screen overflow-x-clip bg-white text-[#111111] flex flex-col">
       <Navbar
-        announcementText={storeStatus === 'loading' ? 'SAUCY CULTURE' : storeStatus === 'offline' ? 'INVENTORY TEMPORARILY UNAVAILABLE' : settings.announcementText}
+        announcementText={storeStatus === 'offline' ? 'Inventory temporarily unavailable' :
+          [settings.vipPromoCode && settings.vipDiscountPercent > 0 ? settings.vipDiscountPercent + '% off your first purchase' : '',
+            settings.freeShippingThresholdINR > 0 ? 'Free shipping on orders above ' + formatINR(settings.freeShippingThresholdINR) : 'Free shipping across India'].filter(Boolean).join(' / ')}
+        supportEmail={supportAddress}
+        onOffer={storeStatus === 'ready' && settings.vipPromoCode && settings.vipDiscountPercent > 0 ? () => setPromoCode(settings.vipPromoCode) : undefined}
+        offerCode={settings.vipPromoCode}
+        applied={Boolean(promoCode && promoCode === settings.vipPromoCode)}
         searchQuery={searchQuery}
         onSearchChange={(val) => {
           setSearchQuery(val);
@@ -553,14 +558,10 @@ function StorefrontApp() {
       />
 
       <main className="flex-1">
-        <HeroSection
-          content={settings.homepage}
-          heroTitle={settings.heroTitle}
-          heroSubtitle={settings.heroSubtitle}
-          categories={Array.from(new Set(activeProducts.map(p => p.category)))}
-          onShopDrop={browse}
-          onExploreCourt={() => scrollToSection('the-court')}
-        />
+        <HeroSection content={settings.homepage} items={activeProducts} onShop={name => {
+          browse();
+          setActiveCollection(name);
+        }} />
 
         {showAnalytics && (
           <aside id="analytics-choice" tabIndex={-1} aria-label="Analytics preferences" className="bg-[#f6f5f1] text-neutral-900 border-b border-neutral-200">
@@ -577,10 +578,10 @@ function StorefrontApp() {
           </aside>
         )}
         <section id="shop" className="py-10 md:py-16 bg-white" aria-labelledby="shop-title">
-          <div id="collections" className="max-w-[1450px] mx-auto px-3.5 sm:px-6 lg:px-12 space-y-5 md:space-y-7">
+          <div id="drop-products" className="max-w-[1450px] mx-auto px-3.5 sm:px-6 lg:px-12 space-y-5 md:space-y-7">
             <div className="flex items-end justify-between gap-3">
               <h2 id="shop-title" className="font-display text-4xl md:text-6xl uppercase tracking-tight">
-                {searchQuery.trim() ? 'Search results' : activeCategory === 'All' ? 'Shop the drop' : activeCategory}<span className="text-[#ee541d]">.</span>
+                {searchQuery.trim() ? 'Search results' : activeCategory !== 'All' ? activeCategory : activeCollection !== 'All Drops' ? activeCollection : 'Shop the drop'}<span className="text-[#DA3F40]">.</span>
               </h2>
               <div className="sc-layout-tools">
                 <span role="status" className="text-xs font-bold text-neutral-600 whitespace-nowrap">
@@ -592,7 +593,7 @@ function StorefrontApp() {
                 </div>}
               </div>
             </div>
-            {!searchQuery.trim() && filteredProducts.length > 0 && (
+            {!searchQuery.trim() && activeCollection === 'All Drops' && filteredProducts.length > 0 && (
               <p className="max-w-2xl text-sm leading-relaxed text-neutral-700">
                 {activeCategory === 'All' ? 'Basketball streetwear from New Delhi. Pair a mesh jersey with court shorts or layer a heavyweight hoodie over a boxy T-shirt.'
                   : activeCategory === 'Jerseys' ? 'Compare the mesh, neckline and fit. For a court look, match the trim on your jersey to your shorts.'
@@ -757,7 +758,7 @@ function StorefrontApp() {
             <p className="text-xs font-bold uppercase tracking-wider text-white">Customer care</p>
             <p className="text-sm text-neutral-300 break-words">
               <a className="underline underline-offset-4 hover:text-white" href={emailSupport}>{supportAddress}</a>
-              {settings.supportWhatsapp && <span> · <a href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp.replace(/\D/g, '')}</a></span>}
+              <span> · <a className="underline underline-offset-4" href="https://www.instagram.com/" target="_blank" rel="noopener noreferrer">Instagram</a></span>
             </p>
           </div>
 
@@ -767,16 +768,16 @@ function StorefrontApp() {
               <button
                 type="button"
                 onClick={() => browse()}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
                 Shop all styles
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('the-court')}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
-                Size Chart &amp; Lookbook
+                Shop the Look
               </button>
               <button
                 type="button"
@@ -784,7 +785,7 @@ function StorefrontApp() {
                   setTrackOrderPrefill('');
                   setTrackModalOpen(true);
                 }}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
                 Track Order
               </button>
@@ -796,25 +797,25 @@ function StorefrontApp() {
               <button
                 type="button"
                 onClick={() => setPolicyTopic('shipping')}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
                 Pan-India Shipping
               </button>
               <button
                 type="button"
                 onClick={() => setPolicyTopic('returns')}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
                 7-Day Exchange
               </button>
               <button
                 type="button"
                 onClick={() => setPolicyTopic('privacy')}
-                className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer"
+                className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer"
               >
                 Privacy &amp; Terms
               </button>
-              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#e0531f] cursor-pointer" onClick={() => {
+              {analyticsAvailable && <button type="button" className="block text-neutral-400 hover:text-[#FDB600] cursor-pointer" onClick={() => {
                 setShowChoice(true);
                 window.requestAnimationFrame(() => {
                   const panel = document.getElementById('analytics-choice');
