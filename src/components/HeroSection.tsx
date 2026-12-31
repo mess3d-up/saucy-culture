@@ -52,11 +52,11 @@ const stories = [
 
 // An explicit collection in Studio takes precedence over the original drop.
 export function storyCollection(item: Product) {
-  const actual = stories.find(s => s.title.toLowerCase() === item.collection.trim().toLowerCase());
+  const actual = stories.find(s => s.title.toLowerCase() === (item.collection || '').trim().toLowerCase());
   if (actual) return actual.title;
-  if (item.collection !== 'All-Star Drop') return item.collection;
+  if (!['All-Star Drop', 'Court Essentials', 'Sauce Archive'].includes(item.collection)) return item.collection;
   if (item.slug === 'in-gods-name-i-play-tee') return 'God First';
-  if (item.slug.startsWith('sc-circular-crest-tee-')) return 'Zero';
+  if (item.slug?.startsWith('sc-circular-crest-tee-')) return 'Zero';
   if (['sc-pro-mesh-basketball-tee','sc-bone-stripe-mesh-shorts','99-all-star-camo-jersey','sauce-flame-hoodie-obsidian','sauce-flame-hoodie-cream'].includes(item.slug)) return 'Sauce';
   return item.collection;
 }
@@ -112,7 +112,7 @@ export function HeroSection({ content, items, onShop }: HeroSectionProps) {
 @media(max-width:760px){.sc-story{grid-template-columns:1fr}.sc-story-art{min-height:clamp(225px,70vw,360px)}.sc-story-art h2{font-size:clamp(50px,15vw,86px)}.sc-story-words{padding:23px 19px;gap:12px;font-size:15px}.sc-story-go{width:100%}.sc-stories .sc-picks{margin-bottom:12px}.sc-stories h1{margin-bottom:10px}}
 @media(prefers-reduced-motion:no-preference){.sc-story-art img,.sc-story-words{animation:sc-story-in .32s ease-out both}@keyframes sc-story-in{from{opacity:.5;transform:translateX(10px)}to{opacity:1;transform:none}}}
 `}</style>
-      <div id="hero" className="sc-stage">
+      <div className="sc-stage">
         <h1 id="collection-title" className="font-display">Shop by collection</h1>
         <div className="sc-picks" role="group" aria-label="Choose a collection">
           {stories.map((s, i) => <button type="button" key={s.title} aria-pressed={i === index} aria-controls="collection-story" onClick={() => setIndex(i)}>{s.title}</button>)}
