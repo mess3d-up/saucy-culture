@@ -187,11 +187,6 @@ export const CourtAndCircleSection: React.FC<CourtAndCircleSectionProps> = ({
   return (
     <>
       <ShopTheLook content={content} catalog={catalog} onShopProduct={onShopProduct} />
-      <section id="size-chart" className="mx-auto max-w-4xl px-4 py-12 sm:py-16" aria-labelledby="chart-title">
-        <h2 id="chart-title" className="font-display text-3xl sm:text-5xl uppercase mb-5">Court fit guide</h2>
-        <FitGuide />
-      </section>
-
       {/* OUR CIRCLE: VIP Community & Instant Promo Unlock */}
       <section
         id="our-circle"
