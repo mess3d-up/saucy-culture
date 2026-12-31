@@ -82,7 +82,7 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({ topic, settings, onClo
               </p>
               <p>
                 Support Desk: <a className="underline" href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
-              {settings.supportWhatsapp && <span> · <a className="underline" href={'https://wa.me/' + settings.supportWhatsapp.replace(/\D/g, '')}>WhatsApp +{settings.supportWhatsapp}</a></span>}
+              <span> · <a className="underline underline-offset-4" href="https://www.instagram.com/" target="_blank" rel="noopener noreferrer">Instagram</a></span>
               </p>
             </>
           )}
