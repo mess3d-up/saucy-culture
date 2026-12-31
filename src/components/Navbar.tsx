@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
-import { Heart, Menu, Search, ShoppingBag, X } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Heart, Menu, Search, ShoppingBag, X, UserRound, ArrowUpRight, Package, Mail } from 'lucide-react';
 import { MASCOT_GORILLA_IMG } from '../data/catalog';
 
 interface NavbarProps {
   announcementText: string;
+  onOffer?: () => void;
+  offerCode: string;
+  applied: boolean;
+  supportEmail: string;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   cartCount: number;
@@ -15,7 +19,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  announcementText,
+  announcementText, onOffer, offerCode, applied, supportEmail,
   searchQuery,
   onSearchChange,
   cartCount,
@@ -25,215 +29,94 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenTrackOrder,
   onNavigateSection,
 }) => {
-  const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const handleLinkClick = (sectionId: string) => {
-    setMobileMenuOpen(false);
-    onNavigateSection(sectionId);
+  const sheet = useRef<HTMLDialogElement>(null);
+  const [panel,setPanel] = useState<'menu'|'profile'|null>(null);
+  const [query,setQuery] = useState('');
+  const menu = panel === 'menu';
+  const open = (kind: 'menu'|'profile') => {
+    setPanel(kind);
+    setQuery(searchQuery);
   };
+  React.useEffect(() => {
+    if (panel) {
+      sheet.current?.showModal();
+      sheet.current?.scrollTo(0,0);
+    }
+  },[panel]);
+  const close = () => sheet.current?.close();
+  const follow = (action: () => void) => { close(); action(); };
+  return <>
+    <style>{`
+.sc-offer{background:#FDB600;color:#111;text-align:center;line-height:1.45;font-size:clamp(11px,1vw,14px);letter-spacing:.025em;font-weight:800;text-wrap:balance}
+.sc-offer>*{display:block;width:100%;padding:10px 12px;min-height:38px}
+.sc-offer button{min-height:44px;cursor:pointer}
+.sc-offer button:hover{text-decoration:underline;text-underline-offset:4px}
+.sc-mast{position:sticky;top:0;z-index:40;background:white;color:#111;border-bottom:1px solid #1112;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:6px clamp(8px,3vw,52px);min-height:64px}
+.sc-mast .sc-tools{display:flex;justify-self:end;gap:clamp(0px,.5vw,12px)}
+.sc-tool{display:grid;place-items:center;min-height:46px;min-width:46px;cursor:pointer;position:relative;border-radius:50%;justify-self:start}
+.sc-tool:hover{background:#FFE79C}
+.sc-mast .sc-logo{justify-self:center;cursor:pointer;display:block;width:clamp(52px,5vw,66px);aspect-ratio:1}
+.sc-mast .sc-logo img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.sc-tool b{position:absolute;right:-1px;top:0;min-width:20px;background:#FDB600;border:1px solid #111;color:#111;border-radius:20px;text-align:center;font-size:11px;font-weight:800;padding:1px 4px}
+.sc-sheet{position:fixed;inset:0 auto 0 0;margin:0;border:0;padding:0;width:min(90vw,420px);max-width:100vw;height:100vh;height:100dvh;max-height:none;background:white;color:#111;overscroll-behavior:contain;overflow-y:auto;--entry:-100%}
+.sc-sheet[data-side=right]{left:auto;right:0;--entry:100%}
+.sc-sheet::backdrop{background:rgb(9 9 9 / .55)}
+body:has(.sc-sheet[open]){overflow:hidden}
+.sc-sheet .sc-pad{padding:20px clamp(20px,3vw,36px) max(32px,env(safe-area-inset-bottom));min-height:100%;display:flex;flex-direction:column;gap:20px}
+.sc-sheet h2{font-size:34px;text-transform:uppercase;line-height:1.15}
+.sc-sheet .sc-find{display:flex;border-bottom:2px solid #111;align-items:center;background:#faf9f6;color:#111}
+.sc-find input{flex:1;min-width:0;width:100%;padding:13px 12px;font-size:16px;color:#111;background:transparent}
+.sc-sheet nav button{display:flex;align-items:center;gap:12px;min-height:52px;width:100%;font-size:17px;font-weight:700;border-bottom:1px solid #1113;cursor:pointer;text-align:left;padding:8px 4px}
+.sc-sheet nav button:hover{background:#FFE79C}
+.sc-sheet nav svg:last-child{margin-left:auto}
+.sc-sheet .sc-contact{margin-top:auto;padding-top:28px;display:grid;gap:6px;font-size:14px;font-weight:700}
+.sc-contact a{display:flex;align-items:center;gap:8px;text-decoration:underline;text-underline-offset:4px;min-height:44px;overflow-wrap:anywhere}
+.sc-sheet :focus-visible,.sc-mast button:focus-visible,.sc-offer button:focus-visible{outline:3px solid #111;outline-offset:-3px}
+.storefront #shop,.storefront #the-court,.storefront #our-circle{scroll-margin-top:82px}
+.storefront #shop .shop-categories button[aria-pressed=true],.storefront .sc-layout button[aria-pressed=true]{background:#111;color:#FDB600;border-color:#111}
 
-  return (
-    <>
-      {!bannerDismissed && (
-        <div className="bg-[#111111] text-white text-[11px] font-semibold tracking-[0.14em] uppercase px-4 py-2 flex items-center justify-center relative">
-          <p className="text-center px-5 text-[10px] sm:text-[11px] leading-relaxed text-balance">{announcementText}</p>
-          <button
-            type="button"
-            onClick={() => setBannerDismissed(true)}
-            aria-label="Dismiss announcement"
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-white/15 rounded transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+@media(prefers-reduced-motion:no-preference){.sc-sheet[open]{animation:sc-enter .24s cubic-bezier(.2,.75,.24,1) both}@keyframes sc-enter{from{transform:translateX(var(--entry))}to{transform:translateX(0)}}}
+`}</style>
+    <div className="sc-offer" aria-live="polite">
+      {onOffer ? <button type="button" onClick={onOffer} title={'Apply ' + offerCode + ' to your bag'}>
+        {announcementText}{applied && <span> · {offerCode} added to bag ✓</span>}
+      </button> : <p>{announcementText}</p>}
+    </div>
+    <header className="sc-mast">
+      <button className="sc-tool" type="button" aria-label="Open menu" aria-haspopup="dialog" aria-controls="sc-panel" aria-expanded={menu} onClick={()=>open('menu')}><Menu size={27}/></button>
+      <button type="button" className="sc-logo" aria-label="Saucy Culture home" onClick={()=>window.scrollTo({top:0,behavior:'instant'})}>
+        <img src={MASCOT_GORILLA_IMG} width="64" height="64" alt="Saucy Culture"/>
+      </button>
+      <div className="sc-tools">
+        <button className="sc-tool" type="button" aria-label="Open profile" aria-haspopup="dialog" aria-controls="sc-panel" aria-expanded={panel==='profile'} onClick={()=>open('profile')}><UserRound size={23}/></button>
+        <button className="sc-tool" type="button" aria-label={'Shopping bag, ' + cartCount + ' items'} onClick={onOpenCart}><ShoppingBag size={23}/>{cartCount>0 && <b>{cartCount}</b>}</button>
+      </div>
+    </header>
+    <dialog id="sc-panel" ref={sheet} className="sc-sheet" data-side={menu ? 'left' : 'right'} aria-labelledby="sc-panel-heading" onClose={()=>setPanel(null)} onClick={e=>{if(e.target===e.currentTarget)close()}}>
+      <div className="sc-pad">
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="sc-panel-heading" className="font-display">{menu ? 'Menu' : 'My profile'}</h2>
+          <button className="sc-tool" type="button" aria-label="Close panel" onClick={close}><X size={24}/></button>
         </div>
-      )}
-
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-neutral-200 text-[#111111]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
-          {/* Zone 1: Brand Lockup */}
-          <button
-            type="button"
-            onClick={() => handleLinkClick('hero')}
-            className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#e0531f] rounded cursor-pointer"
-          >
-            <img
-              src={MASCOT_GORILLA_IMG}
-              alt="Saucy Culture Mascot"
-              referrerPolicy="no-referrer"
-              className="hidden min-[390px]:block w-8 h-8 sm:w-9 sm:h-9 rounded object-cover border border-neutral-200 bg-neutral-100"
-            />
-            <span className="font-graffiti text-[14px] min-[390px]:text-[16px] sm:text-2xl tracking-wide text-[#111111] leading-none">
-              SAUCY CULTURE
-            </span>
-          </button>
-
-          {/* Zone 2: Single-line Navigation Links */}
-          <nav
-            aria-label="Primary navigation"
-            className="hidden xl:flex items-center gap-5 text-xs font-bold tracking-[0.12em] uppercase text-neutral-700"
-          >
-            <button
-              type="button"
-              onClick={() => handleLinkClick('shop')}
-              className="hover:text-[#e0531f] transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:border-[#e0531f] cursor-pointer"
-            >
-              Shop
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLinkClick('collections')}
-              className="hover:text-[#e0531f] transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:border-[#e0531f] cursor-pointer"
-            >
-              Collections
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLinkClick('the-court')}
-              className="hover:text-[#e0531f] transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:border-[#e0531f] cursor-pointer"
-            >
-              The Court
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLinkClick('our-circle')}
-              className="hover:text-[#e0531f] transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:border-[#e0531f] cursor-pointer"
-            >
-              Our Circle
-            </button>
-            <button
-              type="button"
-              onClick={onOpenTrackOrder}
-              className="hover:text-[#e0531f] transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:border-[#e0531f] cursor-pointer"
-            >
-              Track Order
-            </button>
-          </nav>
-
-          {/* Zone 3: Search + Wishlist + Bag */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <div className="hidden md:flex items-center bg-neutral-100 border border-neutral-200 focus-within:border-[#111111] focus-within:bg-white rounded px-3 py-1.5 w-40 lg:w-48 transition-colors">
-              <Search className="w-3.5 h-3.5 text-neutral-500 mr-2 shrink-0" />
-              <label htmlFor="store-search" className="sr-only">
-                Search products
-              </label>
-              <input
-                id="store-search"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search drop..."
-                className="bg-transparent text-xs text-[#111111] placeholder:text-neutral-500 focus:outline-none w-full"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => { setMobileMenuOpen(false); onOpenWishlist(); }}
-              aria-label={`Open wishlist (${wishlistCount} saved)`}
-              className="relative flex items-center gap-1 sm:gap-1.5 bg-white hover:bg-neutral-50 border border-neutral-300 text-[#111111] px-2 sm:px-3 py-1.5 sm:py-2 rounded text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Heart
-                className={`w-4 h-4 ${
-                  wishlistCount > 0 ? 'text-[#e0531f] fill-[#e0531f]' : 'text-neutral-700'
-                }`}
-              />
-              <span
-                data-testid="wishlist-badge"
-                className="tabular-nums text-[11px] font-bold text-[#111111]"
-              >
-                {wishlistCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setMobileMenuOpen(false); onOpenCart(); }}
-              aria-label={`Open shopping bag (${cartCount} ${cartCount === 1 ? 'item' : 'items'})`}
-              className="relative flex items-center gap-1.5 sm:gap-2 bg-[#111111] hover:bg-[#e0531f] text-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span className="hidden sm:inline">Bag</span>
-              <span
-                data-testid="cart-badge"
-                className="tabular-nums min-w-[1.25rem] h-5 px-1 rounded bg-white/15 text-white text-[11px] font-bold flex items-center justify-center"
-              >
-                {cartCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              aria-label="Toggle mobile navigation"
-              aria-expanded={mobileMenuOpen}
-              className="xl:hidden p-1.5 sm:p-2 rounded bg-neutral-100 border border-neutral-200 text-[#111111] shrink-0"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
+        {menu && <form className="sc-find" role="search" onSubmit={event=>{
+          event.preventDefault();
+          follow(()=>query.trim() ? onSearchChange(query.trim()) : onNavigateSection('shop'));
+        }}>
+          <input aria-label="Search the collection" type="search" placeholder="Search styles, colours, fits" value={query} onChange={e=>setQuery(e.target.value)}/>
+          <button className="sc-tool" type="submit" aria-label="Search"><Search size={21}/></button>
+        </form>}
+        <nav aria-label={menu ? 'Store' : 'My profile'}>
+          {menu && [['shop','Shop'],['collections','Collections'],['the-court','The Court'],['our-circle','Our Circle']].map(([id,label])=>
+            <button type="button" key={id} onClick={()=>follow(()=>onNavigateSection(id))}>{label}<ArrowUpRight size={19} aria-hidden/></button>)}
+          <button type="button" onClick={()=>follow(onOpenTrackOrder)}><Package size={20}/>Track Order<ArrowUpRight size={19} aria-hidden/></button>
+          <button type="button" onClick={()=>follow(onOpenWishlist)}><Heart size={20}/>{menu?'Wishlist':'Saved items'} ({wishlistCount})<ArrowUpRight size={19} aria-hidden/></button>
+        </nav>
+        <div className="sc-contact">
+          <strong className="uppercase tracking-widest text-xs">Contact</strong>
+          <a href={'mailto:'+supportEmail}><Mail size={18} aria-hidden/>{supportEmail}</a>
+          <a href="https://www.instagram.com/" target="_blank" rel="noopener noreferrer"><ArrowUpRight size={18} aria-hidden/>Instagram</a>
         </div>
-
-        {/* Mobile Drawer Menu */}
-        {mobileMenuOpen && (
-          <div className="xl:hidden border-t border-neutral-200 bg-white px-4 py-4 space-y-3">
-            <div className="flex items-center bg-neutral-100 border border-neutral-200 rounded px-3 py-2">
-              <Search className="w-4 h-4 text-neutral-500 mr-2 shrink-0" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') handleLinkClick('shop');
-                }}
-                aria-label="Search the collection"
-                placeholder="Search jerseys, hoodies, shorts..."
-                className="bg-transparent text-sm text-[#111111] placeholder:text-neutral-500 focus:outline-none w-full"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs font-bold uppercase tracking-wider">
-              <button
-                type="button"
-                onClick={() => handleLinkClick('shop')}
-                className="text-left px-3 py-2.5 rounded bg-neutral-50 border border-neutral-200 text-[#111111]"
-              >
-                Shop Drop
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLinkClick('collections')}
-                className="text-left px-3 py-2.5 rounded bg-neutral-50 border border-neutral-200 text-[#111111]"
-              >
-                Collections
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLinkClick('the-court')}
-                className="text-left px-3 py-2.5 rounded bg-neutral-50 border border-neutral-200 text-[#111111]"
-              >
-                The Court
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLinkClick('our-circle')}
-                className="text-left px-3 py-2.5 rounded bg-neutral-50 border border-neutral-200 text-[#111111]"
-              >
-                Our Circle
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenTrackOrder();
-                }}
-                className="col-span-2 text-left px-3 py-2.5 rounded bg-[#111111] text-white"
-              >
-                Track Order
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
-    </>
-  );
+      </div>
+    </dialog>
+  </>;
 };
